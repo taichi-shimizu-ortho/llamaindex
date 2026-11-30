@@ -235,7 +235,14 @@ export function attachLegacyFigures(article: Article, legacySections: LegacySect
 
 // article-ingest の目録（corpus.json）を更新する。まとめて取り込んだあとに1回だけ呼ぶ。
 export function updateCorpus(): void {
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const result = spawnSync(npm, ["run", "--silent", "corpus", "--", "--update"], { cwd: articleIngestDir(), encoding: "utf-8", env: process.env });
-  if (result.status !== 0) console.warn(`  ⚠ corpus update failed: ${(result.stderr || result.stdout || "").trim().split("\n").pop()}`);
+  // npm run corpus と同じ。Windows では npm.cmd をシェル無しで spawn できない（EINVAL）ので、tsx を node から直接呼ぶ。
+  const result = spawnSync(process.execPath, ["--import", "tsx", path.join("src", "tools", "corpus.ts"), "--update"], {
+    cwd: articleIngestDir(),
+    encoding: "utf-8",
+    env: process.env,
+  });
+  if (result.status !== 0) {
+    const detail = result.error?.message || (result.stderr || result.stdout || "").trim().split("\n").pop();
+    console.warn(`  ⚠ corpus update failed: ${detail}`);
+  }
 }

@@ -98,7 +98,7 @@ npm run migrate:canonical
 | `mhtml` | MHTML があり、上の対応ホストのもの | `importMhtml.py` で作り直す（失敗したら `json` に切り替える） |
 | `jats` | `sage-jats` / `pmc-jats` で `raw_html/<ID>.source.xml` がある | `<DATA_HOME>/raw/` に置いて build |
 | `json` | それ以外（`rxfp1-legacy-json`・`html`・記録なし・未対応の出版社） | article-ingest の `import-json`（最小限の JATS。図・表も移す） |
-| `keep` | PDF・Word・DOI なし | 移さない（`article_sets/` のまま読む） |
+| `keep` | PDF・Word・DOI なし | 移さない（`article_sets/` のまま読む）。2026-12-01 に原稿 1 本を除いて正本へ移した（下の PDF 取り込みと同じ経路） |
 
 - 実行すると、先に `article_sets/` と `reference_sets/` を `backups/canonical-migration-<時刻>/` に丸ごとコピーする（`ARTICLE_JSON_DATA_HOME` を指定したリハーサルではコピーしない）。どちらも書き換えない。
 - どの経路でも、論文IDを `aliases` の先頭に入れ（`legacyRxfp1Ids` も別名にする）、PubMed の分類を `classification` に移し、旧データにだけある図の画像を `<DATA_HOME>/figures/` にコピーする。
@@ -127,6 +127,12 @@ Bryant 1975のスキャンは、ページ範囲を確認済みのプロファイ
 ```bash
 npm run ingest:pdf -- --profile scripts/pdf-profiles/bryant1975.json --folder RXFP1 "<BryantのPDF>"
 ```
+
+PDF 取り込みも正本 `<DATA_HOME>/articles/` に書く（2026-12-01〜）。`convert-local-pdf.py` の出力から、base64 で埋め込まれた図の画像を `<ID>_fig<N>.png` に取り出し、article-ingest の `import-json`（最小限の JATS）→ build で正本を作る。図の画像は `<DATA_HOME>/figures/<正本id>/` に置き、論文IDを `aliases` の先頭に、プロファイルの分類（`articleTypeSource: "manual"`）を `classification` に入れる。DOI の無い論文は論文IDがそのまま正本の id になる。元の PDF は `pdf/<ID>.pdf` に保管する。
+
+- 同じ論文が正本にあれば止まる。プロファイルを直して取り込み直すときは `--replace` を付ける（別名・分類は引き継ぐ）。同じ DOI が別の論文IDで入っているとき、論文IDが別の論文の別名になっているときは、`--replace` でも止まる。
+- `--dry-run` は変換と `import-json --dry-run` だけを行い、作るか作り直すか・段落数・文献数・図の画像の数を表示する。
+- `ARTICLE_JSON_DATA_HOME=<箱のコピー>` を付けると、共有の箱に書かずに試せる（フォルダの割り当ては `library.json` に書く）。
 
 著者受理稿のような1段組・行間の広い原稿は、プロファイルに `paragraphGap`（段落とみなす行間、既定4pt）、`referenceStyle: "hanging"`（著者年方式のぶら下げインデント文献）、`legendRegions`（画像のない図の説明文）を指定する。例は `scripts/pdf-profiles/kim2022.json`。
 
