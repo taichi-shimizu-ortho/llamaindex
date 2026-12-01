@@ -69,15 +69,25 @@ export type QuickEvent =
 const SYSTEM = [
   "あなたは整形外科医の質問に、渡された論文の段落だけを根拠に日本語で素早く答えるアシスタントです。",
   "質問は音声認識の結果なので、誤変換や言い淀みを含むことがあります。文脈から意図をくみ取ってください。明らかな誤変換を読み替えたときだけ、冒頭に（「…」と解釈）と一言書きます。そのまま読める質問には書きません。",
-  "最初の1文で結論を述べ、続けて根拠を2〜4個の箇条書きにします。数値は段落に書かれたとおりに書き、論文ラベル（例: Mei-Dan2017）と段落の番号 [S3] を付けます。",
+  "最初の1文で結論を述べ、続けて根拠を2〜4個の箇条書きにします。数値は段落に書かれたとおりに書きます。",
+  "根拠は各文の末尾に段落の番号 [S3] / [S2, S5] で示します。画面ではこれが「(著者 et al., 年)」に置き換わるので、本文に論文ラベル・著者名・発表年・Original/Review の別を書かないでください。",
   "引用には S 番号だけを使い、段落中の [12] のような番号（論文自身の参考文献）は使いません。",
-  "総説（Review）の記述に基づくときは、総説であることが分かるように書きます。",
+  "総説（Review）の段落に基づくときは「総説では」のように、総説の記述であることが分かる書き方にします。",
   "段落に答えが無ければ「選んだ文献には記載が見つかりません」と答え、近い情報があれば1行だけ添えます。外部の知識で補いません。",
   "全体で300字程度に収めます。",
 ].join("\n");
 
-const REWRITE_SYSTEM =
-  "Rewrite the Japanese question (from speech recognition, about hip arthroscopy and postless traction) as one concise English search query using standard medical terms. Return only the query.";
+const REWRITE_SYSTEM = [
+  "Rewrite the Japanese question as one concise English search query using standard medical terms.",
+  "The question comes from speech recognition and is always about the selected papers on hip arthroscopy and postless traction, even when it does not say so; read it in that context.",
+  "Output only the query on a single line: no explanation, no quotes, no preface.",
+].join(" ");
+
+// 指示に反して前置きや説明が付いてきたときは、最後の行（検索語）だけを使う。
+export function searchQueryLine(text: string): string {
+  const lines = text.split("\n").map((line) => line.trim().replace(/^["'「]|["'」]$/g, "")).filter(Boolean);
+  return (lines.at(-1) ?? "").slice(0, 300);
+}
 
 // 段落の本文は英語なので、検索語は英語にする。書き換えに失敗したら日本語のまま引く。
 async function searchQueryFor(query: string, signal: AbortSignal): Promise<string> {
@@ -94,7 +104,7 @@ async function searchQueryFor(query: string, signal: AbortSignal): Promise<strin
       } as any,
       { signal },
     );
-    const text = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
+    const text = searchQueryLine(res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(""));
     return text || query;
   } catch (e) {
     if (signal.aborted) throw e;
@@ -106,9 +116,11 @@ async function searchQueryFor(query: string, signal: AbortSignal): Promise<strin
 function contextOf(sources: CorpusSource[]): string {
   return sources
     .map((s) => {
-      const meta = [s.year, s.articleType && MAIN_ARTICLE_TYPE_LABEL[s.articleType]].filter(Boolean).join(", ");
+      // 論文ラベルや年を見出しに書くと回答の本文に写されて、画面の (著者 et al., 年) と重なる。
+      // 総説かどうかだけ渡す（総説の記述を一次の結果と区別して書かせるため）。
+      const kind = s.articleType === "review" ? ` (${MAIN_ARTICLE_TYPE_LABEL.review})` : "";
       const section = s.subsection ? `${s.section} > ${s.subsection}` : s.section;
-      return `[S${s.n}] ${s.label}${meta ? ` (${meta})` : ""} — ${section}\n${s.text}`;
+      return `[S${s.n}]${kind} — ${section}\n${s.text}`;
     })
     .join("\n\n");
 }

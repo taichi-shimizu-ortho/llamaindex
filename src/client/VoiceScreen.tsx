@@ -8,7 +8,25 @@ import { api, errorMessage } from "./api.js";
 import { MarkdownText, PassageMapContext, type PassageMap } from "./markdown.js";
 import { modelLabel } from "../shared/modelLabel.js";
 import { CorpusSourceCard } from "./Sources.js";
+import { authorYearLabel } from "./documents.js";
 import type { ArticleSetSummary, CorpusSource, PreviewTarget } from "./types.js";
+
+// 回答中の [S3] を「(Wininger et al., 2024)」で見せるための、論文 id -> 著者・年の表記。
+// 別の論文が同じ表記になったら 2024a / 2024b で分ける。
+function authorYearMap(sources: CorpusSource[]): Map<string, string> {
+  const byArticle = new Map<string, string>();
+  for (const s of sources) {
+    if (byArticle.has(s.articleId)) continue;
+    byArticle.set(s.articleId, authorYearLabel({ id: s.label, authors: s.authors.split(/,\s*/).filter(Boolean), year: s.year }));
+  }
+  const groups = new Map<string, string[]>();
+  for (const [id, label] of byArticle) groups.set(label, [...(groups.get(label) ?? []), id]);
+  for (const [label, articleIds] of groups) {
+    if (articleIds.length < 2) continue;
+    articleIds.forEach((id, i) => byArticle.set(id, `${label}${String.fromCharCode(97 + i)}`));
+  }
+  return byArticle;
+}
 
 // これより短く押したら「押して離す（トグル）」、長ければ「押している間だけ（長押し）」として扱う。
 const HOLD_MS = 350;
@@ -429,6 +447,7 @@ export function VoiceScreen({ papers, scopeLabel, active, onPreview, onBackToLib
   const passageMap = useMemo<PassageMap>(
     () => ({
       sources: new Map(current?.sources.map((s) => [s.n, s]) ?? []),
+      authorYear: authorYearMap(current?.sources ?? []),
       onOpen: (n) => {
         document.getElementById(`passage-${n}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
         setFlash(n);
@@ -612,7 +631,11 @@ export function VoiceScreen({ papers, scopeLabel, active, onPreview, onBackToLib
                 {turn.question}
                 <span className="trans">{seconds(turn.timing.totalMs)}</span>
               </summary>
-              <MarkdownText className="answer-text" text={turn.answer} />
+              <PassageMapContext.Provider
+                value={{ sources: new Map(turn.sources.map((s) => [s.n, s])), authorYear: authorYearMap(turn.sources) }}
+              >
+                <MarkdownText className="answer-text" text={turn.answer} cite />
+              </PassageMapContext.Provider>
             </details>
           ))}
         </section>
