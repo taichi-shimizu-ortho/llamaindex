@@ -376,7 +376,7 @@ export interface CorpusQueryOptions {
   scopeLabel?: unknown;
 }
 
-const ALL_ARTICLE_TYPES: MainArticleType[] = ["original", "review"];
+const ALL_ARTICLE_TYPES: MainArticleType[] = ["original", "review", "manuscript"];
 const ALL_GROUPS: SectionGroup[] = ["intro", "methods", "results", "discussion", "conclusion", "review", "figure", "table", "other"];
 
 function normalizeArticleTypes(value: unknown): MainArticleType[] {

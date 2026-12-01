@@ -784,6 +784,12 @@ body {
   color: var(--muted);
   background: color-mix(in srgb, var(--muted) 10%, transparent);
 }
+/* 未出版の原稿。出版版に移ると一覧から消える */
+.ref-type-manuscript {
+  color: var(--text);
+  background: transparent;
+  border-style: dashed;
+}
 
 /* MeSHタームのタグ表示 */
 .ref-mesh {

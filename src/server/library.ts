@@ -242,3 +242,32 @@ export function assignDocument(docId: unknown, folderId: unknown): LibraryState 
   else delete state.assignments[id];
   return writeLibrary(state);
 }
+
+// 文献の id を付け替える（原稿 → 出版版で引用キーが変わったとき）。フォルダの割り当てと Zotero の対応を移す。
+// 移し先にすでに値があればそちらを残す（出版版を先に Zotero 同期していた場合）。
+// 書き込まずに結果だけ返すときは write=false。
+export function renameDocumentInState(state: LibraryState, from: string, to: string): { state: LibraryState; moved: string[] } {
+  const moved: string[] = [];
+  if (!from || !to || from === to) return { state, moved };
+  const maps: Array<[string, Record<string, unknown> | undefined]> = [
+    ["assignments", state.assignments],
+    ["zoteroLinks", state.zoteroLinks],
+    ["zoteroDates", state.zoteroDates],
+    ["zoteroFolders", state.zoteroFolders],
+  ];
+  for (const [name, map] of maps) {
+    if (!map || !(from in map)) continue;
+    if (!(to in map)) {
+      map[to] = map[from];
+      moved.push(name);
+    }
+    delete map[from];
+  }
+  return { state, moved };
+}
+
+export function renameDocument(from: string, to: string, write = true): string[] {
+  const { state, moved } = renameDocumentInState(readLibrary(), from, to);
+  if (write && moved.length) writeLibrary(state);
+  return moved;
+}
