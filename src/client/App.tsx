@@ -9,10 +9,11 @@ import { LibraryScreen } from "./LibraryScreen.js";
 import { ManuscriptScreen } from "./ManuscriptScreen.js";
 import { PreviewScreen } from "./PreviewScreen.js";
 import { RagScreen } from "./RagScreen.js";
+import { VoiceScreen } from "./VoiceScreen.js";
 import type { ArticleSetSummary, CorpusScope, LibraryState, PreviewTarget, ReferenceSetSummary, Rxfp1ArticleSummary, Status } from "./types.js";
 
 type Theme = "light" | "dark";
-type Screen = "library" | "rag" | "preview" | "manuscript";
+type Screen = "library" | "rag" | "voice" | "preview" | "manuscript";
 
 const CORPUS_KEY = "corpusIds";
 const SCOPE_KEY = "corpusScope";
@@ -211,6 +212,14 @@ export function App() {
             RAG{corpusPapers.length ? ` (${corpusPapers.length})` : ""}
           </button>
           <button
+            className={screen === "voice" ? "nav-btn active" : "nav-btn"}
+            onClick={() => setScreen("voice")}
+            disabled={!corpusPapers.length}
+            title={corpusPapers.length ? "Ask by voice (Japanese) for a quick answer" : "Select papers first"}
+          >
+            Voice
+          </button>
+          <button
             className={screen === "preview" ? "nav-btn active" : "nav-btn"}
             onClick={() => setScreen("preview")}
             title={previewTarget ? previewTarget.articleId : "Open a paper to read its main text and references"}
@@ -283,6 +292,16 @@ export function App() {
             scopeLabel={corpusLabel}
             active={screen === "rag"}
             onRemove={(id) => setSelected([id], false)}
+            onPreview={openPreview}
+            onBackToLibrary={() => setScreen("library")}
+          />
+        </div>
+
+        <div className="screen" hidden={screen !== "voice"}>
+          <VoiceScreen
+            papers={corpusPapers}
+            scopeLabel={corpusLabel}
+            active={screen === "voice"}
             onPreview={openPreview}
             onBackToLibrary={() => setScreen("library")}
           />

@@ -74,4 +74,7 @@ export const MODELS = {
   embed: "text-embedding-3-small",
   rxfp1Embed: "text-embedding-3-large",
   translate: "gpt-5.6-terra",
+  // 音声の速答（quickAnswer.ts）。早さ優先で回答は Haiku、音声認識は OpenAI の文字起こし。
+  quickLlm: process.env.QUICK_LLM_MODEL || "claude-haiku-5-5",
+  transcribe: process.env.TRANSCRIBE_MODEL || "gpt-4o-transcribe",
 };

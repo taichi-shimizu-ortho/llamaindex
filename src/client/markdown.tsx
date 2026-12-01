@@ -12,6 +12,9 @@ export const ReferenceMapContext = createContext<Map<number, ReferenceRecord>>(n
 export interface PassageMap {
   sources: Map<number, CorpusSource>;
   onOpen?: (n: number) => void;
+  // 論文 id -> 「Wininger et al., 2024」のような著者・年の表記。あれば [S3] を (著者, 年) で表示し、
+  // 同じ括弧内で同じ論文が重なったら 1 つにまとめる。無ければ従来どおり [引用ラベル]。
+  authorYear?: Map<string, string>;
 }
 export const PassageMapContext = createContext<PassageMap>({ sources: new Map() });
 
@@ -22,7 +25,7 @@ interface CiteMaps {
 
 const PASSAGE_GROUP = /\[\s*S\d+(?:\s*[,;]\s*S\d+)*\s*\]/g;
 
-function PassageCitation({ source, onOpen }: { source: CorpusSource; onOpen?: (n: number) => void }) {
+function PassageCitation({ source, onOpen, label }: { source: CorpusSource; onOpen?: (n: number) => void; label?: string }) {
   const section = source.subsection ? `${source.section} > ${source.subsection}` : source.section;
   return (
     <span
@@ -34,7 +37,7 @@ function PassageCitation({ source, onOpen }: { source: CorpusSource; onOpen?: (n
         if (e.key === "Enter") onOpen?.(source.n);
       }}
     >
-      <span className="cite-num">{source.label}</span>
+      <span className="cite-num">{label ?? source.label}</span>
       <span className="cite-pop" role="tooltip">
         <span className="cite-pop-idx">
           S{source.n} · {section} · ¶{source.paragraphIndex}/{source.totalParagraphs}
@@ -52,6 +55,28 @@ function PassageCitation({ source, onOpen }: { source: CorpusSource; onOpen?: (n
 function renderPassageGroup(group: string, passages: PassageMap, keyBase: string): ReactNode {
   const numbers = (group.match(/\d+/g) ?? []).map(Number);
   if (!numbers.some((n) => passages.sources.has(n))) return <Fragment key={keyBase}>{group}</Fragment>;
+  const authorYear = passages.authorYear;
+  if (authorYear) {
+    const seen = new Set<string>();
+    const picked = numbers.flatMap((n) => {
+      const source = passages.sources.get(n);
+      if (!source || seen.has(source.articleId)) return [];
+      seen.add(source.articleId);
+      return [source];
+    });
+    return (
+      <span className="cite-group" key={keyBase}>
+        (
+        {picked.map((source, idx) => (
+          <span className="cite-item" key={source.n}>
+            {idx > 0 && "; "}
+            <PassageCitation source={source} onOpen={passages.onOpen} label={authorYear.get(source.articleId) ?? source.label} />
+          </span>
+        ))}
+        )
+      </span>
+    );
+  }
   return (
     <span className="cite-group" key={keyBase}>
       [
