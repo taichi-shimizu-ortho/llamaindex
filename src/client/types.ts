@@ -179,6 +179,20 @@ export interface CorpusQueryResult {
   searchNotes?: string[];
 }
 
+// ---- 音声の速答（/api/corpus/quick が 1 行ずつ送るイベント。server/quickAnswer.ts と同じ形） ----
+export type QuickEvent =
+  | { type: "query"; enQuery: string; rewriteMs: number }
+  | { type: "sources"; sources: CorpusSource[]; skipped: CorpusSkipped[]; searchMs: number }
+  | { type: "delta"; text: string }
+  | { type: "done"; model: string; cited: number[]; firstTokenMs: number; totalMs: number }
+  | { type: "error"; error: string };
+
+export interface TranscribeResult {
+  text: string;
+  model: string;
+  ms: number;
+}
+
 // ---- ドキュメント選択画面（フォルダ管理） ----
 
 export interface LibraryFolder {

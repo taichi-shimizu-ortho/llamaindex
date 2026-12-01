@@ -7,6 +7,7 @@ import { harvestReferences, listReferenceSets, loadReferenceSet } from "./refere
 import { harvestArticle, listArticleSets, loadArticleSet, resolveArticleId, type ArticleSet } from "./articleHarvester.js";
 import { classifyArticle, classifyUncheckedArticles } from "./articleClassifier.js";
 import { prepareCorpus, runCorpusQuery, type CorpusQueryResult, type CorpusSource } from "./corpusRag.js";
+import { runQuickAnswer, transcribeJapanese, type QuickEvent } from "./quickAnswer.js";
 import { assignDocument, createFolder, deleteFolder, moveFolder, readLibrary, renameFolder } from "./library.js";
 import { syncZotero, zoteroStatus } from "./zotero.js";
 import { MODELS, PATHS } from "./config.js";
@@ -222,6 +223,51 @@ app.post("/api/corpus/query", async (req, res) => {
   } catch (e: any) {
     console.error(e);
     res.status(500).json({ error: String(e?.message ?? e) });
+  }
+});
+
+// ---- 音声の速答 ----
+// 録音をそのまま受け取って日本語で文字起こしする。用語のヒント（ユーザー辞書）は X-Voice-Terms ヘッダで受ける。
+app.post("/api/voice/transcribe", express.raw({ type: () => true, limit: "25mb" }), async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "No audio received" });
+  let terms: string[] = [];
+  try {
+    const header = String(req.headers["x-voice-terms"] ?? "");
+    terms = header ? JSON.parse(decodeURIComponent(header)) : [];
+    if (!Array.isArray(terms)) terms = [];
+  } catch {
+    terms = [];
+  }
+  try {
+    res.json(await transcribeJapanese(req.body, String(req.headers["content-type"] ?? "audio/webm"), terms.map(String)));
+  } catch (e: any) {
+    console.error(e);
+    res.status(500).json({ error: String(e?.message ?? e) });
+  }
+});
+
+// 段落と回答を 1 行 1 イベント（NDJSON）で流す。クライアントが接続を切ったら回答生成も止める。
+app.post("/api/corpus/quick", async (req, res) => {
+  const { articleIds, query, topK, perPaper } = req.body ?? {};
+  const question = String(query ?? "").trim();
+  if (!question) return res.status(400).json({ error: "Enter a question" });
+  const controller = new AbortController();
+  res.on("close", () => controller.abort());
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.flushHeaders();
+  const emit = (event: QuickEvent) => {
+    if (!res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
+  };
+  try {
+    await runQuickAnswer(articleIds, question, { topK, perPaper }, emit, controller.signal);
+  } catch (e: any) {
+    if (!controller.signal.aborted) {
+      console.error(e);
+      emit({ type: "error", error: String(e?.message ?? e) });
+    }
+  } finally {
+    res.end();
   }
 });
 

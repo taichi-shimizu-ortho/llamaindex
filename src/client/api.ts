@@ -7,11 +7,13 @@ import type {
   CorpusQueryResult,
   ImportReport,
   LibraryState,
+  QuickEvent,
   ReferenceSet,
   ReferenceSetSummary,
   Rxfp1ArticleSummary,
   SectionGroup,
   Status,
+  TranscribeResult,
   ZoteroStatus,
   ZoteroSyncReport,
 } from "./types.js";
@@ -91,6 +93,50 @@ export const api = {
   // 選んだ論文の埋め込みを先に用意する（キャッシュ済みならすぐ返る）。
   corpusPrepare: (articleIds: string[]) => postJson<CorpusPrepareResult>("/api/corpus/prepare", { articleIds }),
   corpusQuery: (body: CorpusQueryRequest) => postJson<CorpusQueryResult>("/api/corpus/query", body),
+
+  // 録音をそのまま送って日本語で文字起こしする。terms は音声認識に渡す用語のヒント。
+  transcribe: (audio: Blob, terms: string[], signal?: AbortSignal) =>
+    requestJson<TranscribeResult>("/api/voice/transcribe", {
+      method: "POST",
+      headers: {
+        "Content-Type": audio.type || "audio/webm",
+        "X-Voice-Terms": encodeURIComponent(JSON.stringify(terms)),
+      },
+      body: audio,
+      signal,
+    }),
+
+  // 速答。サーバが 1 行ずつ送るイベントを受け取りしだい onEvent に渡す。
+  corpusQuick: async (
+    body: { articleIds: string[]; query: string; topK?: number; perPaper?: number },
+    onEvent: (event: QuickEvent) => void,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    const res = await fetch("/api/corpus/quick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!res.ok || !res.body) {
+      const data = await safeJson(res);
+      throw new Error((data as { error?: string }).error ?? "Quick answer failed");
+    }
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let newline: number;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (line) onEvent(JSON.parse(line) as QuickEvent);
+      }
+    }
+    if (buffer.trim()) onEvent(JSON.parse(buffer) as QuickEvent);
+  },
 
   readManuscript: (file: File) => requestJson<Manuscript>("/api/manuscript/read", {
     method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
