@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isSupersededManuscript } from "article-ingest/manuscript";
 import { assertNotBotCheckPage } from "./botCheck.js";
 import { canonicalEntries, doiKey, projectCanonical, type CanonicalEntry } from "./canonicalStore.js";
 import { citationBaseId, uniqueJsonId } from "./citationId.js";
@@ -765,6 +766,9 @@ function catalog(): Map<string, CatalogEntry> {
   const out = new Map<string, CatalogEntry>();
   const shadowed = new Set<string>();
   for (const canonical of canonicalEntries()) {
+    // 出版版に移った原稿は出さない。原稿の id と別名は出版版の aliases に移っているので、
+    // 古い id で呼ばれても resolveArticleId が出版版に直す。
+    if (isSupersededManuscript(canonical.article)) continue;
     const legacyId = canonical.doi ? legacyByDoi.get(canonical.doi) : undefined;
     let id = legacyId ?? canonical.aliases[0] ?? canonical.canonicalId;
     const clash = legacyById.get(id);

@@ -252,6 +252,12 @@ export function RagScreen({ papers, scopeLabel, rxfp1, active, onRemove, onPrevi
           >
             Review
           </button>
+          <button
+            className={articleTypes.includes("manuscript") ? "fchip active" : "fchip"}
+            onClick={() => toggleArticleType("manuscript")}
+          >
+            Manuscript
+          </button>
         </div>
         <div className="section-filter">
           <span className="section-filter-label">Sections</span>
