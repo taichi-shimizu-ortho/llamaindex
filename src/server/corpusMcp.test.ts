@@ -14,7 +14,10 @@ test("MCP only reads passages in the currently allowed folders", async (t) => {
   const base = path.join(root, "50_coding", "llamaindex");
   const articles = path.join(base, "article_sets");
   fs.mkdirSync(articles, { recursive: true });
-  const libraryFile = path.join(base, "library.json");
+  // フォルダ構成は 50_article-json と共有する <DATA_HOME>/library.json（MCP には ARTICLE_JSON_DATA_HOME で渡す）。
+  const dataHome = path.join(root, "canonical");
+  fs.mkdirSync(dataHome, { recursive: true });
+  const libraryFile = path.join(dataHome, "library.json");
   const folders = [
     { id: "selected", name: "Selected", parentId: null },
     { id: "child", name: "Child", parentId: "selected" },
@@ -56,7 +59,7 @@ test("MCP only reads passages in the currently allowed folders", async (t) => {
     command: process.execPath,
     args: ["--import", "tsx", "src/server/corpusMcp.ts", "--folder", "selected", "--method", "hybrid"],
     env: {
-      OBSIDIAN_DIR: root, ARTICLE_JSON_DATA_HOME: path.join(root, "canonical"),
+      OBSIDIAN_DIR: root, ARTICLE_JSON_DATA_HOME: dataHome,
       OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: `http://127.0.0.1:${address.port}/v1`,
     },
   });
@@ -89,7 +92,8 @@ test("MCP only reads passages in the currently allowed folders", async (t) => {
   writeLibrary();
   assert.equal((await fetchPassage(results[0].id)).isError, true);
   assert.deepEqual((await search("titanium implant")).map(({ title }) => title), ["PaperB"]);
-  assert.deepEqual(fs.readdirSync(base).sort(), ["article_sets", "library.json"]);
+  assert.deepEqual(fs.readdirSync(base).sort(), ["article_sets"]);
+  assert.deepEqual(fs.readdirSync(dataHome).sort(), ["library.json"]);
   assert.deepEqual(embeddedInputs, []);
 
   const model = "text-embedding-3-small";

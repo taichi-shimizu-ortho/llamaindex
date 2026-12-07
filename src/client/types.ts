@@ -275,5 +275,8 @@ export interface ZoteroSyncReport {
   unmatched: { key: string; title: string; doi: string; pmid: string; year: string }[];
   unmatchedTotal: number;
   unfiledInZotero: string[];
+  // Zotero が読めなかった（HTTP 500 を返した）アイテムの key。先頭だけ返す。既存の対応はそのまま残る。
+  unreadable: string[];
+  unreadableTotal: number;
   syncedAt: string;
 }

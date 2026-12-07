@@ -791,6 +791,51 @@ function catalog(): Map<string, CatalogEntry> {
   return out;
 }
 
+/* ------------------------------------------------------------------ *
+ * library.json（50_article-json と共有）のキーと本アプリの id の対応
+ *
+ * 共有ファイルの文献キーは正本 id。本アプリの id（旧 id / aliases[0] / 正本 id）とは
+ * library.ts が読み書きの境界でこの表を使って変換する。正本の無い旧 article_sets だけの文献は
+ * 表に入れない（どちらの向きでも同じ id のまま）。
+ * ------------------------------------------------------------------ */
+
+export interface LibraryIdMaps {
+  // 本アプリの id・正本の aliases・正本 id → 正本 id
+  toStore: Map<string, string>;
+  // 正本 id → 本アプリの id
+  fromStore: Map<string, string>;
+}
+
+let idMapsCache: { legacy: LegacyEntry[]; canonical: CanonicalEntry[]; maps: LibraryIdMaps } | null = null;
+
+export function libraryIdMaps(): LibraryIdMaps {
+  const legacy = legacyEntries();
+  const canonical = canonicalEntries();
+  if (idMapsCache?.legacy === legacy && idMapsCache.canonical === canonical) return idMapsCache.maps;
+
+  const entries = [...catalog().values()];
+  const appIds = new Set(entries.map((entry) => entry.id));
+  const toStore = new Map<string, string>();
+  const fromStore = new Map<string, string>();
+  for (const entry of entries) {
+    if (entry.source !== "canonical") continue;
+    toStore.set(entry.id, entry.canonical.canonicalId);
+    fromStore.set(entry.canonical.canonicalId, entry.id);
+  }
+  // 別名と正本 id でも引けるようにする。ただし目録にある別の論文の id は奪わない
+  // （正本の別名が article_sets の別論文と同じ名前のとき、catalog() は正本 id で出している）。
+  // 出版版に移った原稿は飛ばす。原稿の id は出版版の aliases に入っているので、そちらの正本 id に寄る。
+  for (const entry of canonical) {
+    if (isSupersededManuscript(entry.article)) continue;
+    for (const key of [entry.canonicalId, ...entry.aliases]) {
+      if (!toStore.has(key) && !appIds.has(key)) toStore.set(key, entry.canonicalId);
+    }
+  }
+  const maps = { toStore, fromStore };
+  idMapsCache = { legacy, canonical, maps };
+  return maps;
+}
+
 function safeArticleId(id: string): string {
   return id.replace(/[^a-zA-Z0-9_.-]/g, "");
 }

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { articleSetPath, listArticleSets, loadArticleSet, type ArticleSet } from "../src/server/articleHarvester.js";
 import { PATHS } from "../src/server/config.js";
-import { descendantIds, readLibrary, rxfp1DocumentIds } from "../src/server/library.js";
+import { descendantIds, libraryFile, readLibrary, rxfp1DocumentIds, toStoreState } from "../src/server/library.js";
 import { hasRxfp1Body, loadLegacyRxfp1Corpus } from "../src/server/rxfp1Corpus.js";
 
 function workKeys(set: ArticleSet): string[] {
@@ -49,7 +49,7 @@ const library = readLibrary();
 const roots = library.folders.filter((folder) => folder.name.toLowerCase() === "rxfp1");
 if (roots.length > 1) throw new Error("There is more than one RXFP1 folder.");
 const root = roots[0] ?? { id: `f_${randomUUID()}`, name: "RXFP1", parentId: null, createdAt: now };
-const libraryBefore = fs.existsSync(PATHS.libraryFile) ? fs.readFileSync(PATHS.libraryFile, "utf8") : null;
+const libraryBefore = fs.existsSync(libraryFile) ? fs.readFileSync(libraryFile, "utf8") : null;
 const originalAssignments = { ...library.assignments };
 if (!roots.length) library.folders.push(root);
 const folderMembers = rxfp1DocumentIds(library);
@@ -119,7 +119,8 @@ for (const { article, existing } of bindings) {
   updates.push({ file, previous, next: JSON.stringify(article, null, 2) + "\n" });
 }
 if (!roots.length || JSON.stringify(originalAssignments) !== JSON.stringify(library.assignments)) {
-  updates.push({ file: PATHS.libraryFile, previous: libraryBefore, next: JSON.stringify(library, null, 2) + "\n" });
+  // 共有の library.json（50_article-json と同じファイル）。キーは正本 id に直して書く。
+  updates.push({ file: libraryFile, previous: libraryBefore, next: JSON.stringify(toStoreState(library), null, 2) + "\n" });
 }
 
 const summary = {
