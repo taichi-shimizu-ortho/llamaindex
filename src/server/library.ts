@@ -16,6 +16,7 @@ import {
 } from "article-ingest/zotero";
 import type { ZoteroStatus, ZoteroSyncReport } from "article-ingest/zotero";
 import { libraryIdMaps, listArticleSets } from "./articleHarvester.js";
+import type { LibraryIdMaps } from "./articleHarvester.js";
 
 export { descendantIds };
 export type { LibraryFolder, LibraryState, ZoteroStatus, ZoteroSyncReport };
@@ -23,14 +24,27 @@ export type { LibraryFolder, LibraryState, ZoteroStatus, ZoteroSyncReport };
 // 文献 id をキーに持つ項目。
 const DOCUMENT_MAPS = ["assignments", "zoteroLinks", "zoteroDates", "zoteroFolders"] as const;
 
+// libraryIdMaps() は呼ぶたびに論文ファイルを全部 stat する（Dropbox 上だと数 ms 単位）ので、
+// 1 回の読み書きで文献キーの数だけ呼ばないよう、同じ同期処理の間は同じ表を使い回す。
+let idMapsSnapshot: LibraryIdMaps | null = null;
+function idMaps(): LibraryIdMaps {
+  if (!idMapsSnapshot) {
+    idMapsSnapshot = libraryIdMaps();
+    setImmediate(() => {
+      idMapsSnapshot = null;
+    });
+  }
+  return idMapsSnapshot;
+}
+
 // 本アプリの id（または正本の別名）→ 共有ファイルのキー（正本 id）。
 export function toStoreId(id: string): string {
-  return libraryIdMaps().toStore.get(id) ?? id;
+  return idMaps().toStore.get(id) ?? id;
 }
 
 // 共有ファイルのキー → 本アプリの id。
 export function fromStoreId(id: string): string {
-  return libraryIdMaps().fromStore.get(id) ?? id;
+  return idMaps().fromStore.get(id) ?? id;
 }
 
 const store = createLibraryStore({ resolveId: toStoreId });
