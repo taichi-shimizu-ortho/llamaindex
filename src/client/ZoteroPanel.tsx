@@ -82,6 +82,20 @@ function ReportView({ report }: { report: ZoteroSyncReport }) {
         </details>
       )}
 
+      {report.unreadableTotal > 0 && (
+        <details className="zotero-details zotero-warning" open>
+          <summary>Zotero could not read {report.unreadableTotal} items</summary>
+          <p className="panel-note">
+            Zotero answered these with an error (often a broken attachment folder). They were skipped; their existing
+            folders and links are kept. Fix them in Zotero and sync again.
+          </p>
+          <p className="panel-note doc-id">
+            {report.unreadable.join(", ")}
+            {report.unreadableTotal > report.unreadable.length && ` …and ${report.unreadableTotal - report.unreadable.length} more`}
+          </p>
+        </details>
+      )}
+
       {report.unfiledInZotero.length > 0 && (
         <p className="panel-note">
           {report.unfiledInZotero.length} matched documents are in no Zotero collection — their current folder is kept.

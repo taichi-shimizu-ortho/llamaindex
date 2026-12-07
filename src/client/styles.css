@@ -1282,6 +1282,7 @@ body {
 }
 
 .zotero-report { display: grid; gap: 8px; margin-top: 8px; font-size: 13px; }
+.zotero-warning > summary { color: var(--warn); }
 .zotero-counts {
   display: flex;
   gap: 16px;

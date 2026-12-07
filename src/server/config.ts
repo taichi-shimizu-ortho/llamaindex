@@ -61,8 +61,9 @@ export const PATHS = {
   mhtmlDir: path.join(BASE, "mhtml"),
   // PDF原本の取り込み用コピー（Zotero側の原本は移動しない）。
   pdfDir: path.join(BASE, "pdf"),
-  // ドキュメント選択画面のフォルダ構成（フォルダ定義と文献の振り分け）。
-  libraryFile: path.join(BASE, "library.json"),
+  // 旧 library.json（フォルダ構成）。今は <DATA_HOME>/library.json（50_article-json と共有）を使い、
+  // ここは npm run migrate:library の入力としてだけ読む。
+  legacyLibraryFile: path.join(BASE, "library.json"),
   // 埋め込みベクトルのキャッシュ（再起動時の再埋め込みを避ける）。
   // Dropbox同期のBASE配下に置くことで複数端末でも再埋め込み不要。
   embeddingCacheDir: path.join(BASE, "embeddings_cache"),

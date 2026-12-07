@@ -18,7 +18,8 @@
     "ingest:offline": "tsx scripts/ingest-offline.ts",
     "publish-manuscript": "tsx scripts/publish-manuscript.ts",
     "export:embeddings": "tsx scripts/export-corpus-embeddings.ts",
-    "migrate:canonical": "tsx scripts/migrate-to-canonical.ts"
+    "migrate:canonical": "tsx scripts/migrate-to-canonical.ts",
+    "migrate:library": "tsx scripts/migrate-library.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.3.0",

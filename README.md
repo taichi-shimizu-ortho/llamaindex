@@ -132,7 +132,7 @@ PDF 取り込みも正本 `<DATA_HOME>/articles/` に書く（2026-12-01〜）�
 
 - 同じ論文が正本にあれば止まる。プロファイルを直して取り込み直すときは `--replace` を付ける（別名・分類は引き継ぐ）。同じ DOI が別の論文IDで入っているとき、論文IDが別の論文の別名になっているときは、`--replace` でも止まる。
 - `--dry-run` は変換と `import-json --dry-run` だけを行い、作るか作り直すか・段落数・文献数・図の画像の数を表示する。
-- `ARTICLE_JSON_DATA_HOME=<箱のコピー>` を付けると、共有の箱に書かずに試せる（フォルダの割り当ては `library.json` に書く）。
+- `ARTICLE_JSON_DATA_HOME=<箱のコピー>` を付けると、共有の箱に書かずに試せる（フォルダの割り当てもコピー側の `library.json` に書く）。
 
 著者受理稿のような1段組・行間の広い原稿は、プロファイルに `paragraphGap`（段落とみなす行間、既定4pt）、`referenceStyle: "hanging"`（著者年方式のぶら下げインデント文献）、`legendRegions`（画像のない図の説明文）を指定する。例は `scripts/pdf-profiles/kim2022.json`。
 
@@ -162,13 +162,18 @@ UIは3画面に分かれている。上部のナビゲーション（`Documents`
   - **手動選択**: カードのチェックで付け外しする。フォルダ単位の対象でチェックを触ると、その時点の中身を起点にした手動選択に切り替わる。
   どちらもブラウザに記憶される。
 
-フォルダ構成は `library.json`（下記「保存先」参照）に保存され、Dropbox同期で他端末とも共有される。文献JSON自体には一切書き込まない。
+フォルダ構成は `<DATA_HOME>/library.json`（下記「保存先」参照）に保存され、50_article-json と同じファイルを読み書きする。Dropbox同期で他端末とも共有される。文献JSON自体には一切書き込まない。
 
 ### Zotero連携（コレクション取り込み）
 
 Documents画面の `Zotero` パネルから、Zoteroのコレクション構成をフォルダとして取り込める。
 **Zotero 7 のローカルAPI**（`http://127.0.0.1:23119/api/users/0`）を読むだけで、APIキーもクラウド同期も不要。
 Zotero側には一切書き込まない。
+
+同期のコードと `library.json` の形式は article-ingest の共通モジュール（`article-ingest/zotero`・`article-ingest/library`）で、
+50_article-json と同じファイル（`<DATA_HOME>/library.json`）を使う。片方で `Apply` すれば、もう片方は再読み込みだけで同じフォルダ構成が見える。
+共有ファイルの文献キーは正本 id（例 `10-1016-j-mce-2012-07-006`）で、このアプリの id（`Yang2021` など）とは `src/server/library.ts` が読み書きの境界で変換する。
+正本の無い旧 `article_sets/` だけの文献は、このアプリの id がそのままキーになる。
 
 準備:
 
@@ -195,6 +200,8 @@ Zotero側には一切書き込まない。
 - Zotero側でどのコレクションにも入っていないアイテムは、こちらの振り分けを壊さずそのまま残す。
 - 突き合わせは **DOI → Better BibTeX の citation key → タイトル** の順。対応が付いた文献には `Zotero` バッジが付く。
 - Zoteroにあってアプリに取り込んでいない文献は「Not in this app」に出る（取り込みたい場合は上の Import から）。
+- Zotero が読めないアイテム（添付の保存先が切れていると HTTP 500 を返す）は飛ばして同期を続け、プレビューに「Zotero could not read …」と key を出す。
+  そのアイテムの既存の対応（リンク・登録日・所属・振り分け）はそのまま残る。
 
 接続先を変えたい場合（グループライブラリ、別ポート）は環境変数 `ZOTERO_API_BASE` を指定する。
 
@@ -249,8 +256,8 @@ Documents のカード・Preview・RAG の論文一覧と根拠段落にバッ�
 | `src/server/corpusRag.ts` | 複数論文の段落索引（メタデータ付き）、横断検索、Claude による引用付き回答 |
 | `src/server/embeddingStore.ts` | 埋め込みのディスクキャッシュとコサイン類似度 |
 | `src/server/server.ts` | Express API |
-| `src/server/library.ts` | フォルダ構成（library.json）の読み書き。ネスト・循環チェック・削除時の未分類化 |
-| `src/server/zotero.ts` | Zotero ローカルAPIの読み取りと、コレクション→フォルダ同期 |
+| `src/server/library.ts` | フォルダ構成（共有の library.json）と Zotero 同期のアダプタ。本体は article-ingest の `library` / `zotero` で、ここは id の変換だけ |
+| `src/server/migrateLibrary.ts` | 旧 library.json を共有ファイルへマージする（`npm run migrate:library`） |
 | `src/server/zoteroConnector.ts` | CLI 取り込み用の Zotero 書き込み（DOI → アイテム登録 → コレクション指定） |
 | `src/server/mhtml.ts` | MHTML から本体の HTML と元URLを取り出す |
 | `scripts/ingest-mhtml.ts` | CLI 取り込み（`npm run ingest`）: 移動 → Zotero 登録 → JSON 化（対応出版社は article-ingest の正本）→ フォルダ同期 |
@@ -270,10 +277,35 @@ Documents のカード・Preview・RAG の論文一覧と根拠段落にバッ�
 <Obsidian>/50_coding/llamaindex/article_sets     # 主論文セット JSON
 <Obsidian>/50_coding/llamaindex/raw_html         # 取り込み時の入力HTML（再現性確保・パーサ検証用）
 <Obsidian>/50_coding/llamaindex/mhtml            # CLI 取り込みの元 MHTML（<DOI>.mhtml）
-<Obsidian>/50_coding/llamaindex/library.json     # ドキュメント選択画面のフォルダ構成
+<DATA_HOME>/library.json                         # フォルダ構成（50_article-json と共有）
+<Obsidian>/50_coding/llamaindex/library.json     # 旧フォルダ構成。移行の入力としてだけ読む（消さない）
 ```
 
 `<Obsidian>` は `OBSIDIAN_DIR`、Dropboxの `info.json`、OS別の既定パスの順に解決する。
+`<DATA_HOME>` は `ARTICLE_JSON_DATA_HOME`、なければ Dropbox の `TypeScript_JS/50_article_json_box/data`（article-ingest の `DATA_HOME`）。
+
+### フォルダ構成の共有ファイルへの移行（`migrate:library`）
+
+以前は `<Obsidian>/50_coding/llamaindex/library.json` にフォルダ構成を持っていた。これを 50_article-json と共有する
+`<DATA_HOME>/library.json` へ一度だけマージする。両アプリのサーバを止めてから実行する。
+
+```bash
+npm run migrate:library -- --dry-run
+```
+
+```bash
+npm run migrate:library
+```
+
+- 旧ファイルの文献キーを正本 id に直してから足す。正本の無い旧 `article_sets/` だけの文献はそのまま（「kept as-is」に出る）。
+- `folders` は id で和集合（Zotero 由来の `z_<key>` は同じ id なので重複しない）。`assignments` / `zoteroLinks` / `zoteroDates` / `zoteroFolders` は共有側に無いキーだけ足す。
+  同じ id・キーで中身が違えば**共有側を残し**、衝突として一覧に出す。`zoteroSyncedAt` は新しい方。
+- 書く前に旧ファイルを同じフォルダの `library.json.premerge-<日時>.bak` に、共有ファイルがあれば `<DATA_HOME>/backups/library-<日時>.json` にコピーする。旧ファイル自体は消さない。
+- 足す物が無ければ何も書かない（2 回実行しても結果は同じ）。
+- `ARTICLE_JSON_DATA_HOME=<共有箱のコピー> npm run migrate:library` で、本物の共有ファイルに書かずにリハーサルできる。
+
+移行後は Documents 画面で手動フォルダ・Zotero 由来フォルダ・各文献の振り分けと「Also in …」が以前と同じか確かめ、
+50_article-json でも同じフォルダ構成が見えることを確かめる。
 
 ### RXFP1フォルダと旧データの移行
 

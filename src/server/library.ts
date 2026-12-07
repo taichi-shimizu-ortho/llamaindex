@@ -1,182 +1,80 @@
-// ドキュメント選択画面のフォルダ構成を JSON ファイルに永続化する。
-// フォルダはネスト可能で、文献（article set）の置き場所（assignments）は最大1つ。
-// Zotero で複数コレクションに入っている文献は、置き場所とは別に zoteroFolders で全所属を持ち、
-// フォルダ単位の一覧・RAG ではどのコレクション側からも見えるようにする。
-// 文献JSON本体には触れないため、フォルダを消しても文献は消えない。
-import fs from "node:fs";
-import path from "node:path";
-import { PATHS } from "./config.js";
+// ドキュメント選択画面のフォルダ構成（library.json）。
+//
+// 本体は article-ingest の共通モジュールで、50_article-json と同じ <DATA_HOME>/library.json を読み書きする。
+// ここはその薄いアダプタ:
+//   - 共有ファイルの文献キーは正本 id。本アプリの id（旧 id / aliases[0] / 正本 id）とは読み書きの境界で変換する。
+//     呼び出し側（server.ts・corpusMcp.ts・corpusRag.ts・scripts/* など）は本アプリの id のまま使う。
+//   - 正本の無い旧 article_sets だけの文献は、本アプリの id をそのままキーにする。
+//   - Zotero 同期（article-ingest/zotero）も、文献一覧とレポートの id をここで変換する。
+// 旧ファイル（PATHS.legacyLibraryFile）は npm run migrate:library の入力としてだけ使い、ここでは読まない。
+import { createLibraryStore, descendantIds, renameDocumentInState } from "article-ingest/library";
+import type { LibraryFolder, LibraryState } from "article-ingest/library";
+import {
+  syncZotero as syncZoteroShared,
+  zoteroStatus as zoteroStatusShared,
+  ZoteroUnavailableError,
+} from "article-ingest/zotero";
+import type { ZoteroStatus, ZoteroSyncReport } from "article-ingest/zotero";
+import { libraryIdMaps, listArticleSets } from "./articleHarvester.js";
 
-export interface LibraryFolder {
-  id: string;
-  name: string;
-  parentId: string | null;
-  createdAt: string;
-  // Zoteroコレクション由来のフォルダは source="zotero"。手動作成分は undefined。
-  source?: "zotero";
-  zoteroKey?: string;
-  zoteroVersion?: number;
+export { descendantIds };
+export type { LibraryFolder, LibraryState, ZoteroStatus, ZoteroSyncReport };
+
+// 文献 id をキーに持つ項目。
+const DOCUMENT_MAPS = ["assignments", "zoteroLinks", "zoteroDates", "zoteroFolders"] as const;
+
+// 本アプリの id（または正本の別名）→ 共有ファイルのキー（正本 id）。
+export function toStoreId(id: string): string {
+  return libraryIdMaps().toStore.get(id) ?? id;
 }
 
-export interface LibraryState {
-  folders: LibraryFolder[];
-  // documentId（article set の id） -> folderId
-  assignments: Record<string, string>;
-  // documentId -> Zoteroアイテムkey（同期で対応付いた文献の目印）
-  zoteroLinks?: Record<string, string>;
-  // documentId -> Zoteroへの登録日時（ISO8601）。取り込み日でのソートに使う。
-  zoteroDates?: Record<string, string>;
-  // documentId -> その文献が入っている Zotero 由来フォルダすべて（ツリー順）。同期で丸ごと作り直す。
-  zoteroFolders?: Record<string, string[]>;
-  zoteroSyncedAt?: string;
+// 共有ファイルのキー → 本アプリの id。
+export function fromStoreId(id: string): string {
+  return libraryIdMaps().fromStore.get(id) ?? id;
 }
 
-const MAX_NAME_LENGTH = 80;
+const store = createLibraryStore({ resolveId: toStoreId });
+// キーを変換しないストア（同じファイル）。renameDocument でファイル上の古いキーを書き換えるのに使う。
+const rawStore = createLibraryStore({ file: store.file });
 
-function emptyLibrary(): LibraryState {
-  return { folders: [], assignments: {} };
-}
+// 共有ファイルの場所（<DATA_HOME>/library.json）。
+export const libraryFile = store.file;
+export { store as libraryStore };
 
-function newFolderId(): string {
-  return `f_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-}
-
-export function folderName(value: unknown): string {
-  const name = String(value ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, MAX_NAME_LENGTH);
-  if (!name) throw new Error("Enter a folder name");
-  return name;
-}
-
-function documentId(value: unknown): string {
-  const id = String(value ?? "").trim();
-  if (!id) throw new Error("Specify a document");
-  return id;
-}
-
-// 壊れた JSON / 手編集にも耐えるように、読み込み時に構造を整える。
-// 存在しない親や循環参照はルート直下に戻し、消えたフォルダへの振り分けは解除する。
-export function normalizeLibrary(raw: unknown): LibraryState {
-  const source = (raw ?? {}) as Partial<LibraryState>;
-  const folders: LibraryFolder[] = [];
-  const seen = new Set<string>();
-
-  for (const entry of Array.isArray(source.folders) ? source.folders : []) {
-    const id = String((entry as LibraryFolder)?.id ?? "").trim();
-    const name = String((entry as LibraryFolder)?.name ?? "").trim();
-    if (!id || !name || seen.has(id)) continue;
-    seen.add(id);
-    const data = entry as LibraryFolder;
-    const version = Number(data?.zoteroVersion);
-    folders.push({
-      id,
-      name: name.slice(0, MAX_NAME_LENGTH),
-      parentId: String(data?.parentId ?? "") || null,
-      createdAt: String(data?.createdAt ?? "") || new Date().toISOString(),
-      ...(data?.source === "zotero" ? { source: "zotero" as const } : {}),
-      ...(data?.zoteroKey ? { zoteroKey: String(data.zoteroKey) } : {}),
-      ...(Number.isFinite(version) ? { zoteroVersion: version } : {}),
-    });
-  }
-
-  const byId = new Map(folders.map((folder) => [folder.id, folder]));
-  for (const folder of folders) {
-    if (folder.parentId && !byId.has(folder.parentId)) folder.parentId = null;
-  }
-  for (const folder of folders) {
-    // 親をたどって自分に戻ってきたら循環しているのでルート直下に戻す。
-    const visited = new Set<string>([folder.id]);
-    let parent = folder.parentId ? byId.get(folder.parentId) : undefined;
-    while (parent) {
-      if (visited.has(parent.id)) {
-        folder.parentId = null;
-        break;
-      }
-      visited.add(parent.id);
-      parent = parent.parentId ? byId.get(parent.parentId) : undefined;
+// 文献キーを付け替えた複製を返す。同じキーに 2 つ寄ったら、もとからそのキーだったものを残す。
+function rekey(state: LibraryState, convert: (id: string) => string): LibraryState {
+  const out: LibraryState = { ...state };
+  for (const name of DOCUMENT_MAPS) {
+    const map = state[name] as Record<string, unknown> | undefined;
+    if (!map) continue;
+    const next: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(map)) if (convert(key) === key) next[key] = value;
+    for (const [key, value] of Object.entries(map)) {
+      const id = convert(key);
+      if (!(id in next)) next[id] = value;
     }
+    (out as Record<string, unknown>)[name] = next;
   }
+  return out;
+}
 
-  const assignments: Record<string, string> = {};
-  const rawAssignments = (source.assignments ?? {}) as Record<string, unknown>;
-  for (const [docId, folderId] of Object.entries(rawAssignments)) {
-    const id = String(folderId ?? "");
-    if (docId && byId.has(id)) assignments[docId] = id;
-  }
+// 共有ファイルの形（キーは正本 id）→ 本アプリの形。
+export function toAppState(state: LibraryState): LibraryState {
+  return rekey(state, fromStoreId);
+}
 
-  const zoteroLinks: Record<string, string> = {};
-  const rawLinks = (source.zoteroLinks ?? {}) as Record<string, unknown>;
-  for (const [docId, itemKey] of Object.entries(rawLinks)) {
-    const key = String(itemKey ?? "").trim();
-    if (docId && key) zoteroLinks[docId] = key;
-  }
-
-  const zoteroDates: Record<string, string> = {};
-  const rawDates = (source.zoteroDates ?? {}) as Record<string, unknown>;
-  for (const [docId, added] of Object.entries(rawDates)) {
-    const value = String(added ?? "").trim();
-    if (docId && value) zoteroDates[docId] = value;
-  }
-
-  const zoteroFolders: Record<string, string[]> = {};
-  const rawMemberships = (source.zoteroFolders ?? {}) as Record<string, unknown>;
-  for (const [docId, ids] of Object.entries(rawMemberships)) {
-    if (!docId || !Array.isArray(ids)) continue;
-    const live = [...new Set(ids.map((id) => String(id ?? "")))].filter((id) => byId.has(id));
-    if (live.length) zoteroFolders[docId] = live;
-  }
-
-  const state: LibraryState = { folders, assignments };
-  if (Object.keys(zoteroLinks).length) state.zoteroLinks = zoteroLinks;
-  if (Object.keys(zoteroDates).length) state.zoteroDates = zoteroDates;
-  if (Object.keys(zoteroFolders).length) state.zoteroFolders = zoteroFolders;
-  if (source.zoteroSyncedAt) state.zoteroSyncedAt = String(source.zoteroSyncedAt);
-  return state;
+// 本アプリの形 → 共有ファイルの形。
+export function toStoreState(state: LibraryState): LibraryState {
+  return rekey(state, toStoreId);
 }
 
 export function readLibrary(): LibraryState {
-  try {
-    return normalizeLibrary(JSON.parse(fs.readFileSync(PATHS.libraryFile, "utf-8")));
-  } catch {
-    return emptyLibrary();
-  }
+  return toAppState(store.read());
 }
 
+// 全置換。同期の途中で相手のアプリが書いた分を消さないよう、普段は個別の操作（createFolder など）を使う。
 export function writeLibrary(state: LibraryState): LibraryState {
-  fs.mkdirSync(path.dirname(PATHS.libraryFile), { recursive: true });
-  fs.writeFileSync(PATHS.libraryFile, `${JSON.stringify(state, null, 2)}\n`, "utf-8");
-  return state;
-}
-
-function requireFolder(state: LibraryState, id: string): LibraryFolder {
-  const folder = state.folders.find((f) => f.id === id);
-  if (!folder) throw new Error("Folder not found");
-  return folder;
-}
-
-// parentId として受け取った値を検証する。空文字 / null / undefined はルート直下。
-function resolveParentId(state: LibraryState, value: unknown): string | null {
-  const id = String(value ?? "").trim();
-  if (!id) return null;
-  requireFolder(state, id);
-  return id;
-}
-
-export function descendantIds(state: LibraryState, rootId: string): Set<string> {
-  const ids = new Set<string>([rootId]);
-  let added = true;
-  while (added) {
-    added = false;
-    for (const folder of state.folders) {
-      if (folder.parentId && ids.has(folder.parentId) && !ids.has(folder.id)) {
-        ids.add(folder.id);
-        added = true;
-      }
-    }
-  }
-  return ids;
+  return toAppState(store.write(toStoreState(state)));
 }
 
 export function rxfp1DocumentIds(state = readLibrary()): Set<string> {
@@ -187,87 +85,93 @@ export function rxfp1DocumentIds(state = readLibrary()): Set<string> {
 }
 
 export function createFolder(name: unknown, parentId: unknown): LibraryState {
-  const state = readLibrary();
-  const folder: LibraryFolder = {
-    id: newFolderId(),
-    name: folderName(name),
-    parentId: resolveParentId(state, parentId),
-    createdAt: new Date().toISOString(),
-  };
-  state.folders.push(folder);
-  return writeLibrary(state);
+  return toAppState(store.createFolder(name, parentId));
 }
 
 export function renameFolder(id: unknown, name: unknown): LibraryState {
-  const state = readLibrary();
-  requireFolder(state, String(id ?? "")).name = folderName(name);
-  return writeLibrary(state);
+  return toAppState(store.renameFolder(id, name));
 }
 
 export function moveFolder(id: unknown, parentId: unknown): LibraryState {
-  const state = readLibrary();
-  const folder = requireFolder(state, String(id ?? ""));
-  const nextParentId = resolveParentId(state, parentId);
-  // 自分自身や子孫の下には入れられない（循環防止）。
-  if (nextParentId && descendantIds(state, folder.id).has(nextParentId)) {
-    throw new Error("Cannot move a folder into itself");
-  }
-  folder.parentId = nextParentId;
-  return writeLibrary(state);
+  return toAppState(store.moveFolder(id, parentId));
 }
 
-// フォルダとその子孫を削除する。中の文献は未分類に戻るだけで、JSON は消さない。
 export function deleteFolder(id: unknown): LibraryState {
-  const state = readLibrary();
-  const target = requireFolder(state, String(id ?? ""));
-  const removed = descendantIds(state, target.id);
-  state.folders = state.folders.filter((folder) => !removed.has(folder.id));
-  for (const [docId, folderId] of Object.entries(state.assignments)) {
-    if (removed.has(folderId)) delete state.assignments[docId];
-  }
-  for (const [docId, ids] of Object.entries(state.zoteroFolders ?? {})) {
-    const live = ids.filter((id) => !removed.has(id));
-    if (live.length) state.zoteroFolders![docId] = live;
-    else delete state.zoteroFolders![docId];
-  }
-  return writeLibrary(state);
+  return toAppState(store.deleteFolder(id));
 }
 
 // folderId が空なら未分類に戻す。
 export function assignDocument(docId: unknown, folderId: unknown): LibraryState {
-  const state = readLibrary();
-  const id = documentId(docId);
-  const target = resolveParentId(state, folderId);
-  if (target) state.assignments[id] = target;
-  else delete state.assignments[id];
-  return writeLibrary(state);
+  return toAppState(store.assignDocument(docId, folderId));
 }
 
-// 文献の id を付け替える（原稿 → 出版版で引用キーが変わったとき）。フォルダの割り当てと Zotero の対応を移す。
-// 移し先にすでに値があればそちらを残す（出版版を先に Zotero 同期していた場合）。
-// 書き込まずに結果だけ返すときは write=false。
-export function renameDocumentInState(state: LibraryState, from: string, to: string): { state: LibraryState; moved: string[] } {
-  const moved: string[] = [];
-  if (!from || !to || from === to) return { state, moved };
-  const maps: Array<[string, Record<string, unknown> | undefined]> = [
-    ["assignments", state.assignments],
-    ["zoteroLinks", state.zoteroLinks],
-    ["zoteroDates", state.zoteroDates],
-    ["zoteroFolders", state.zoteroFolders],
-  ];
-  for (const [name, map] of maps) {
-    if (!map || !(from in map)) continue;
-    if (!(to in map)) {
-      map[to] = map[from];
-      moved.push(name);
-    }
-    delete map[from];
-  }
-  return { state, moved };
-}
-
+// 文献の id を付け替える（原稿 → 出版版で引用キーが変わったとき）。振り分けと Zotero の対応を移し、移した項目名を返す。
+// 出版後は原稿の id も出版版の正本 id に寄るので、正本 id で見れば移す物は無いことが多い。
+// それでもファイルに残っている古いキー（原稿の正本 id など）は出版版の正本 id に書き換えて、
+// 50_article-json からも同じ文献として見えるようにする。write=false なら書かずに結果だけ返す。
 export function renameDocument(from: string, to: string, write = true): string[] {
-  const { state, moved } = renameDocumentInState(readLibrary(), from, to);
-  if (write && moved.length) writeLibrary(state);
-  return moved;
+  const source = toStoreId(from);
+  const target = toStoreId(to);
+  const moved = new Set<string>();
+  const apply = (state: LibraryState) => {
+    const keys = new Set<string>([from, source]);
+    for (const name of DOCUMENT_MAPS) {
+      for (const key of Object.keys((state[name] as Record<string, unknown> | undefined) ?? {})) {
+        const id = toStoreId(key);
+        if (id === source || id === target) keys.add(key);
+      }
+    }
+    keys.delete(target);
+    for (const key of keys) for (const name of renameDocumentInState(state, key, target).moved) moved.add(name);
+  };
+  if (write) rawStore.update(apply);
+  else apply(rawStore.read());
+  return [...moved];
+}
+
+/* ------------------------------------------------------------------ *
+ * Zotero 同期（article-ingest/zotero）
+ * ------------------------------------------------------------------ */
+
+function zoteroUnavailableMessage(base: string): string {
+  // 未起動・通信許可オフのどちらも接続拒否として出るので、UI で次の手が分かる文面にする。
+  return `Zotero に接続できません（${base}）。Zotero 7 を起動し、設定 > 詳細 で ` +
+    "「他のアプリケーションがこのコンピュータ上の Zotero と通信することを許可」を有効にしてください。";
+}
+
+// 接続できないときも throw せず available=false を返す（画面の状態表示用）。
+export async function zoteroStatus(): Promise<ZoteroStatus> {
+  const status = await zoteroStatusShared({ store });
+  if (!status.available && /^Cannot connect to Zotero/.test(status.error ?? "")) {
+    return { ...status, error: zoteroUnavailableMessage(status.base) };
+  }
+  return status;
+}
+
+function appReport(report: ZoteroSyncReport): ZoteroSyncReport {
+  return {
+    ...report,
+    moved: report.moved.map((entry) => ({ ...entry, documentId: fromStoreId(entry.documentId) })),
+    matched: report.matched.map((entry) => ({ ...entry, documentId: fromStoreId(entry.documentId) })),
+    multiCollection: report.multiCollection.map((entry) => ({ ...entry, documentId: fromStoreId(entry.documentId) })),
+  };
+}
+
+// Zotero から読んだ内容でフォルダ構成を作り直す。dryRun なら書かずにレポートだけ返す。
+export async function syncZotero(options: { dryRun?: boolean } = {}): Promise<{
+  library: LibraryState;
+  report: ZoteroSyncReport;
+}> {
+  const documents = listArticleSets().map((set) => ({
+    id: toStoreId(set.id),
+    title: set.title ?? "",
+    doi: set.doi ?? "",
+  }));
+  try {
+    const { library, report } = await syncZoteroShared({ documents, store, dryRun: Boolean(options.dryRun) });
+    return { library: toAppState(library), report: appReport(report) };
+  } catch (e) {
+    if (e instanceof ZoteroUnavailableError) throw new Error(zoteroUnavailableMessage(e.base), { cause: e });
+    throw e;
+  }
 }

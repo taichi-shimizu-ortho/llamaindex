@@ -2,8 +2,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fetchCollections, fetchItems, normalizeDoi } from "../../src/server/zotero.js";
-import type { ZoteroItem } from "../../src/server/zotero.js";
+import { fetchCollections, fetchItems } from "article-ingest/zotero";
+import type { ZoteroItem } from "article-ingest/zotero";
+import { doiKey as normalizeDoi } from "../../src/server/canonicalStore.js";
 import { itemFromDoi, listTargets, resolveTarget, saveItemToCollection } from "../../src/server/zoteroConnector.js";
 import type { ConnectorTarget } from "../../src/server/zoteroConnector.js";
 
@@ -56,7 +57,7 @@ export async function zoteroContext(collection: string): Promise<ZoteroContext> 
     target,
     collectionKey: match.length === 1 ? match[0].key : "",
     collectionNames: new Map(collections.map((c) => [c.key, c.name])),
-    items: await fetchItems(),
+    items: (await fetchItems()).items,
   };
 }
 
@@ -67,7 +68,7 @@ function findByDoi(items: ZoteroItem[], doi: string): ZoteroItem | undefined {
 // 保存直後はローカルAPIに出てくるまで少し掛かることがある
 async function waitForItem(doi: string): Promise<ZoteroItem | undefined> {
   for (let attempt = 0; attempt < 5; attempt++) {
-    const item = findByDoi(await fetchItems(), doi);
+    const item = findByDoi((await fetchItems()).items, doi);
     if (item) return item;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }

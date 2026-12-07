@@ -8,8 +8,7 @@ import { harvestArticle, listArticleSets, loadArticleSet, resolveArticleId, type
 import { classifyArticle, classifyUncheckedArticles } from "./articleClassifier.js";
 import { extractCorpusPassages, prepareCorpus, runCorpusQuery, type CorpusQueryResult, type CorpusSource } from "./corpusRag.js";
 import { runQuickAnswer, transcribeJapanese, type QuickEvent } from "./quickAnswer.js";
-import { assignDocument, createFolder, deleteFolder, moveFolder, readLibrary, renameFolder } from "./library.js";
-import { syncZotero, zoteroStatus } from "./zotero.js";
+import { assignDocument, createFolder, deleteFolder, moveFolder, readLibrary, renameFolder, syncZotero, zoteroStatus } from "./library.js";
 import { MODELS, PATHS } from "./config.js";
 import { CANONICAL_FIGURE_ROUTE, canonicalFiguresDir } from "./canonicalStore.js";
 import { modelLabel } from "../shared/modelLabel.js";
