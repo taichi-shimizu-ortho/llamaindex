@@ -1562,3 +1562,77 @@ button.paper-label:hover { text-decoration: underline; }
   .voice-draft { flex-direction: column; align-items: stretch; }
   .voice-draft-actions { flex-direction: row; }
 }
+
+/* ---- Hybrid passage extract & external LLM copy bar ---- */
+.mode-select {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.copy-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.copy-bar-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.copy-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.copy-bar-actions .primary {
+  margin-left: 0;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.source-check {
+  margin: 4px 2px 0 0;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.source-card.deselected {
+  opacity: 0.52;
+}
+
+.source-neighbor {
+  margin: 6px 0;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+  background: rgba(128, 128, 128, 0.06);
+  border-left: 2px solid var(--border);
+  border-radius: 4px;
+}
+
+.neighbor-tag {
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  margin-right: 6px;
+}

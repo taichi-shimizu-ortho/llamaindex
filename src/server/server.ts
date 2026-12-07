@@ -6,7 +6,7 @@ import express from "express";
 import { harvestReferences, listReferenceSets, loadReferenceSet } from "./referenceHarvester.js";
 import { harvestArticle, listArticleSets, loadArticleSet, resolveArticleId, type ArticleSet } from "./articleHarvester.js";
 import { classifyArticle, classifyUncheckedArticles } from "./articleClassifier.js";
-import { prepareCorpus, runCorpusQuery, type CorpusQueryResult, type CorpusSource } from "./corpusRag.js";
+import { extractCorpusPassages, prepareCorpus, runCorpusQuery, type CorpusQueryResult, type CorpusSource } from "./corpusRag.js";
 import { runQuickAnswer, transcribeJapanese, type QuickEvent } from "./quickAnswer.js";
 import { assignDocument, createFolder, deleteFolder, moveFolder, readLibrary, renameFolder } from "./library.js";
 import { syncZotero, zoteroStatus } from "./zotero.js";
@@ -218,6 +218,29 @@ app.post("/api/corpus/query", async (req, res) => {
         sectionGroups,
         translate,
         scopeLabel,
+      }),
+    );
+  } catch (e: any) {
+    console.error(e);
+    res.status(500).json({ error: String(e?.message ?? e) });
+  }
+});
+
+// 回答生成 LLM を呼ばず、キャッシュ済みベクトル＋キーワードのハイブリッド（またはキーワード単体）で該当段落だけ抽出する。
+app.post("/api/corpus/extract", async (req, res) => {
+  const { articleIds, scopeLabel, query, topK, perPaper, articleTypes, sectionGroups, translate, mode, contextWindow } = req.body ?? {};
+  if (!query) return res.status(400).json({ error: "Enter a query" });
+  try {
+    res.json(
+      await extractCorpusPassages(articleIds, String(query).trim(), {
+        topK,
+        perPaper,
+        articleTypes,
+        sectionGroups,
+        translate,
+        scopeLabel,
+        mode,
+        contextWindow,
       }),
     );
   } catch (e: any) {

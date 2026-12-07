@@ -5,7 +5,7 @@
 // 埋め込みは論文ごとにディスクキャッシュするので、論文の組み合わせを変えても再埋め込みしない。
 import fs from "node:fs";
 import { MODELS } from "./config.js";
-import { cosineSimilarity, embedModel, getEmbeddings } from "./embeddingStore.js";
+import { cachedEmbeddings, cosineSimilarity, embedModel, getEmbeddings } from "./embeddingStore.js";
 import { generateAnswer, hasJapanese, translateToEnglish } from "./llm.js";
 import { articleSetSourcePath, loadArticleSet, resolveArticleId, type ArticleSet } from "./articleHarvester.js";
 import { MAIN_ARTICLE_TYPE_LABEL, type MainArticleType } from "../shared/articleType.js";
@@ -13,7 +13,7 @@ import { isRxfp1Article, RXFP1_ARTICLE_PREFIX } from "../shared/rxfp1.js";
 import { isRxfp1Body, loadRxfp1Corpus } from "./rxfp1Corpus.js";
 import { rxfp1DocumentIds } from "./library.js";
 import { loadRxfp1Index, rxfp1PassageKey, rxfp1PassageText, rxfp1QueryVectors, rxfp1Similarity, type Rxfp1Index } from "./rxfp1Index.js";
-import { fusePassageRanks, rankByText, searchTerms } from "./passageRanking.js";
+import { fusePassageRanks, rankByBM25, rankByText, searchTerms } from "./passageRanking.js";
 
 // 節の種類を論文横断で揃えた分類。取り込み元によって type が "body" や "other" のこともあるので、
 // そのときは見出しから推定する。
@@ -185,6 +185,21 @@ async function buildPaperIndex(id: string, mtimeMs: number): Promise<PaperIndex>
   return { set, mtimeMs, paragraphs, embeddings };
 }
 
+// キャッシュ済みの埋め込みだけを読む（API を呼ばない）。未キャッシュ論文も embeddings: [] で本文検索に載せる。
+async function paperIndexCachedOnly(id: string): Promise<PaperIndex> {
+  const mtimeMs = fs.statSync(articleSetSourcePath(id)).mtimeMs;
+  const cached = cache.get(id);
+  if (cached) {
+    const index = await cached.catch(() => null);
+    if (index && index.mtimeMs === mtimeMs) return index;
+  }
+  const set = loadArticleSet(id);
+  const paragraphs = paragraphsOf(set);
+  if (!paragraphs.length) throw new Error("No main text to search (abstracts are not indexed)");
+  const embeddings = cachedEmbeddings("corpus", id, paragraphs.map((p) => p.text)) ?? [];
+  return { set, mtimeMs, paragraphs, embeddings };
+}
+
 // 論文JSONが再取り込みで更新されたら（mtime が変われば）作り直す。
 async function paperIndex(id: string): Promise<PaperIndex> {
   const mtimeMs = fs.statSync(articleSetSourcePath(id)).mtimeMs;
@@ -248,14 +263,14 @@ function uniqueIds(ids: unknown): string[] {
 }
 
 // 読めない論文があっても全体は止めず、skipped に理由を返す。
-async function loadCorpus(articleIds: unknown): Promise<LoadedCorpus> {
+async function loadCorpus(articleIds: unknown, options: { cachedOnly?: boolean } = {}): Promise<LoadedCorpus> {
   const ids = [...new Set(uniqueIds(articleIds).map(resolveArticleId))];
   if (!ids.length) throw new Error("Select at least one paper");
   const rxIds = rxfp1DocumentIds();
   const rxCorpus = ids.every((id) => rxIds.has(id)) ? loadRxfp1Corpus() : undefined;
   const rxfp1 = rxCorpus ? await loadRxfp1Index(rxCorpus) : undefined;
   async function indexPaper(id: string): Promise<PaperIndex> {
-    if (!rxCorpus) return paperIndex(id);
+    if (!rxCorpus) return options.cachedOnly ? paperIndexCachedOnly(id) : paperIndex(id);
     const set = rxCorpus.articles.get(id);
     if (!set) throw new Error("RXFP1 paper not found.");
     const paragraphs = paragraphsOf(set, true);
@@ -328,7 +343,7 @@ export interface CorpusSource {
   articleId: string;
   label: string;
   score: number;
-  ranking?: "legacy_vector" | "text_match";
+  ranking?: "hybrid" | "vector" | "legacy_vector" | "text_match";
   cited: boolean;
   title: string;
   authors: string;
@@ -343,6 +358,9 @@ export interface CorpusSource {
   paragraphIndex: number;
   totalParagraphs: number;
   text: string;
+  // 抽出モードで前後段落を同梱したときだけ入る（同一節・小見出し内のみ）
+  beforeText?: string;
+  afterText?: string;
 }
 
 export interface CorpusQueryResult {
@@ -365,6 +383,9 @@ export interface CorpusQueryResult {
   model: string;
   sources: CorpusSource[];
   searchNotes?: string[];
+  extractOnly?: boolean;
+  searchMode?: "hybrid" | "keyword";
+  contextWindow?: number;
 }
 
 export interface CorpusQueryOptions {
@@ -374,6 +395,11 @@ export interface CorpusQueryOptions {
   sectionGroups?: unknown;
   translate?: boolean;
   scopeLabel?: unknown;
+}
+
+export interface CorpusExtractOptions extends CorpusQueryOptions {
+  mode?: "hybrid" | "keyword";
+  contextWindow?: number;
 }
 
 const ALL_ARTICLE_TYPES: MainArticleType[] = ["original", "review", "manuscript"];
@@ -582,4 +608,202 @@ export async function retrieveCorpusSources(
   });
 
   return { papers, skipped, sources, perPaperCount, searchNotes };
+}
+
+export interface ExtractServices {
+  embedQuery?: (text: string) => Promise<number[]>;
+  rxfp1QueryVectors?: typeof rxfp1QueryVectors;
+  translateToEnglish?: typeof translateToEnglish;
+}
+
+// 回答生成 LLM を一切呼ばずに、キャッシュ済みベクトル＋BM25 キーワードのハイブリッド（またはキーワード単体）で
+// 該当段落だけを抽出する。外部の定額制 LLM へコピペして使う用途向け。
+export async function extractCorpusPassages(
+  articleIds: unknown,
+  originalQuery: string,
+  opts: CorpusExtractOptions = {},
+  services: ExtractServices = {},
+): Promise<CorpusQueryResult> {
+  const mode: "hybrid" | "keyword" = opts.mode === "keyword" ? "keyword" : "hybrid";
+  const topK = Math.max(1, Math.min(40, Number(opts.topK ?? 15) || 15));
+  const perPaper = Math.max(0, Math.min(40, Number(opts.perPaper ?? 3) || 0));
+  const contextWindow = Number(opts.contextWindow) === 1 ? 1 : 0;
+  const articleTypes = normalizeArticleTypes(opts.articleTypes);
+  const allowedArticleTypes = articleTypes.length ? new Set<MainArticleType | null>(articleTypes) : null;
+  const sectionGroups = normalizeGroups(opts.sectionGroups);
+  const allowed = sectionGroups.length ? new Set(sectionGroups) : null;
+
+  const { papers, indexes, skipped, rxfp1 } = await loadCorpus(articleIds, { cachedOnly: true });
+  if (!papers.length) throw new Error(`No searchable papers: ${skipped.map((s) => `${s.id} (${s.error})`).join(", ")}`);
+
+  const searchNotes = [...(rxfp1?.notes ?? [])];
+  const shouldTranslate = opts.translate ?? hasJapanese(originalQuery);
+  let enQuery = originalQuery;
+  if (shouldTranslate) {
+    try {
+      const translate = services.translateToEnglish ?? translateToEnglish;
+      enQuery = await translate(originalQuery);
+    } catch {
+      searchNotes.push("JA→EN translation unavailable; searched with the original query.");
+    }
+  }
+
+  const passages = indexes.flatMap((index, p) => {
+    if (allowedArticleTypes && !allowedArticleTypes.has(papers[p].articleType)) return [];
+    return index.paragraphs.flatMap((para, i) =>
+      !allowed || allowed.has(para.group) ? [{ p, para, i, id: index.set.id }] : []);
+  });
+  if (!passages.length) {
+    const filters = [
+      articleTypes.length ? `article types (${articleTypes.join(", ")})` : "",
+      sectionGroups.length ? `sections (${sectionGroups.join(", ")})` : "",
+    ]
+      .filter(Boolean)
+      .join(" / ");
+    throw new Error(`No paragraphs matched the selected filters${filters ? `: ${filters}` : ""}`);
+  }
+
+  const lexical = rankByBM25(enQuery, passages, ({ para }) => `${para.section} ${para.subsection} ${para.text}`);
+  let scored: { p: number; para: Paragraph; i: number; score: number; ranking: CorpusSource["ranking"] }[];
+
+  if (mode === "keyword") {
+    scored = lexical.map(({ item, score }) => ({ ...item, score, ranking: "text_match" as const }));
+  } else if (rxfp1) {
+    const available = passages.flatMap((item) => {
+      const { para, id } = item;
+      const vector = rxfp1.vectors.get(rxfp1PassageKey(id, para.section, para.subsection, para.text));
+      return vector ? [{ item, vector }] : [];
+    });
+    const fetchVec = services.rxfp1QueryVectors ?? rxfp1QueryVectors;
+    let queryVec: Float32Array | undefined;
+    if (available.length) {
+      try {
+        queryVec = (await fetchVec([enQuery])).get(enQuery);
+      } catch {
+        queryVec = undefined;
+      }
+      if (!queryVec) searchNotes.push("RXFP1 query embedding unavailable; fell back to keyword search.");
+    }
+    const dense = queryVec === undefined
+      ? []
+      : available.map(({ item, vector }) => ({ item, score: rxfp1Similarity(queryVec!, vector) }))
+        .sort((a, b) => b.score - a.score);
+    const fusionWindow = Math.max(topK * 4, 60);
+    const lexicalSet = new Set(lexical.slice(0, fusionWindow).map((h) => h.item));
+    const denseSet = new Set(dense.slice(0, fusionWindow).map((h) => h.item));
+    scored = fusePassageRanks(lexical, dense, fusionWindow).map(({ item, score }) => ({
+      ...item,
+      score,
+      ranking: denseSet.has(item) && lexicalSet.has(item)
+        ? "hybrid" as const
+        : denseSet.has(item)
+          ? "legacy_vector" as const
+          : "text_match" as const,
+    }));
+  } else {
+    const papersWithoutVectors = indexes.filter((idx) => idx.embeddings.length !== idx.paragraphs.length).length;
+    if (papersWithoutVectors > 0) {
+      searchNotes.push(`${papersWithoutVectors} paper(s) had no cached vectors and were searched by keyword only.`);
+    }
+    const available = passages.filter(({ p, i }) => Array.isArray(indexes[p].embeddings[i]) && indexes[p].embeddings[i].length > 0);
+    let queryVec: number[] | null = null;
+    if (available.length) {
+      try {
+        const embed = services.embedQuery ?? ((q: string) => embedModel().getTextEmbedding(q));
+        queryVec = await embed(enQuery);
+      } catch {
+        searchNotes.push("Query embedding unavailable; fell back to keyword search.");
+      }
+    }
+    const dense = queryVec
+      ? available
+        .map((item) => ({ item, score: cosineSimilarity(queryVec!, indexes[item.p].embeddings[item.i]) }))
+        .sort((a, b) => b.score - a.score)
+      : [];
+    const fusionWindow = Math.max(topK * 4, 60);
+    const lexicalSet = new Set(lexical.slice(0, fusionWindow).map((h) => h.item));
+    const denseSet = new Set(dense.slice(0, fusionWindow).map((h) => h.item));
+    scored = fusePassageRanks(lexical, dense, fusionWindow).map(({ item, score }) => ({
+      ...item,
+      score,
+      ranking: denseSet.has(item) && lexicalSet.has(item)
+        ? "hybrid" as const
+        : denseSet.has(item)
+          ? "vector" as const
+          : "text_match" as const,
+    }));
+  }
+
+  const perPaperCount = new Map<number, number>();
+  const picked: typeof scored = [];
+  for (const hit of scored) {
+    if (picked.length >= topK) break;
+    const count = perPaperCount.get(hit.p) ?? 0;
+    if (perPaper && count >= perPaper) continue;
+    perPaperCount.set(hit.p, count + 1);
+    picked.push(hit);
+  }
+
+  const neighborText = (pIdx: number, i: number, delta: -1 | 1): string | undefined => {
+    if (!contextWindow) return undefined;
+    const paras = indexes[pIdx]?.paragraphs;
+    if (!paras) return undefined;
+    const cur = paras[i];
+    const adj = paras[i + delta];
+    if (!cur || !adj) return undefined;
+    if (adj.section !== cur.section || adj.subsection !== cur.subsection) return undefined;
+    return adj.text;
+  };
+
+  const sources: CorpusSource[] = picked.map(({ p, para, i, score, ranking }, idx) => {
+    const paper = papers[p];
+    const beforeText = neighborText(p, i, -1);
+    const afterText = neighborText(p, i, 1);
+    return {
+      n: idx + 1,
+      articleId: paper.id,
+      label: paper.label,
+      score,
+      ranking,
+      cited: false,
+      title: paper.title,
+      authors: paper.authors,
+      year: paper.year,
+      journal: paper.journal,
+      doi: paper.doi,
+      sourceUrl: paper.sourceUrl,
+      articleType: paper.articleType,
+      section: para.section,
+      subsection: para.subsection,
+      sectionGroup: para.group,
+      paragraphIndex: para.paragraphIndex,
+      totalParagraphs: para.totalParagraphs,
+      text: para.text,
+      ...(beforeText ? { beforeText } : {}),
+      ...(afterText ? { afterText } : {}),
+    };
+  });
+
+  for (const [p, count] of perPaperCount) papers[p].hits = count;
+
+  return {
+    scope: "corpus",
+    scopeLabel: String(opts.scopeLabel ?? "").replace(/\s+/g, " ").trim().slice(0, 200),
+    articleIds: papers.map((p) => p.id),
+    papers,
+    skipped,
+    originalQuery,
+    enQuery,
+    articleTypes,
+    sectionGroups,
+    topK,
+    perPaper,
+    answer: "",
+    model: "",
+    sources,
+    extractOnly: true,
+    searchMode: mode,
+    contextWindow,
+    ...(searchNotes.length ? { searchNotes } : {}),
+  };
 }

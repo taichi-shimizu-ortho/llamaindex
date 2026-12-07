@@ -2,6 +2,7 @@
 // 回答中の [S3] から根拠の段落へ飛べるようにする。単一論文の読解は 50_article-json 側の全文検索に任せる。
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "./api.js";
+import { estimateTokens, formatCopyContext } from "./copyContext.js";
 import { documentLabel } from "./documents.js";
 import { MarkdownText, PassageMapContext, type PassageMap } from "./markdown.js";
 import { MAIN_ARTICLE_TYPE_LABEL, type MainArticleType } from "../shared/articleType.js";
@@ -29,9 +30,11 @@ interface RagScreenProps {
 
 export function RagScreen({ papers, scopeLabel, rxfp1, active, onRemove, onPreview, onBackToLibrary }: RagScreenProps) {
   const [query, setQuery] = useState("");
-  const [topK, setTopK] = useState(10);
+  const [topK, setTopK] = useState(15);
   const [perPaper, setPerPaper] = useState(3);
   const [translate, setTranslate] = useState(true);
+  const [extractMode, setExtractMode] = useState<"hybrid" | "keyword">("hybrid");
+  const [contextWindow, setContextWindow] = useState<0 | 1>(0);
   // 空 = すべての論文種別（Original / Review）
   const [articleTypes, setArticleTypes] = useState<MainArticleType[]>([]);
   // 空 = すべての節
@@ -42,8 +45,11 @@ export function RagScreen({ papers, scopeLabel, rxfp1, active, onRemove, onPrevi
   const [error, setError] = useState("");
   const [savedFile, setSavedFile] = useState("");
   const [result, setResult] = useState<CorpusQueryResult | null>(null);
+  const [selectedNs, setSelectedNs] = useState<Set<number>>(new Set());
+  const [copiedMsg, setCopiedMsg] = useState("");
   const [flash, setFlash] = useState(0);
   const flashTimer = useRef<number | undefined>(undefined);
+  const copyTimer = useRef<number | undefined>(undefined);
 
   const ids = useMemo(() => papers.map((p) => p.id), [papers]);
   const idsKey = ids.join("|");
@@ -89,9 +95,64 @@ export function RagScreen({ papers, scopeLabel, rxfp1, active, onRemove, onPrevi
     setGroups((prev) => (prev.includes(group) ? prev.filter((g) => g !== group) : [...prev, group]));
   }
 
+  const copyPayload = useMemo(
+    () => (result ? formatCopyContext(result, selectedNs, { includePrompt: true }) : ""),
+    [result, selectedNs],
+  );
+  const estimatedTokens = useMemo(() => estimateTokens(copyPayload), [copyPayload]);
+
+  function toggleSelectPassage(n: number) {
+    setSelectedNs((prev) => {
+      const next = new Set(prev);
+      if (next.has(n)) next.delete(n);
+      else next.add(n);
+      return next;
+    });
+  }
+
+  async function copyToClipboard(includePrompt: boolean) {
+    if (!result || !selectedNs.size) return;
+    const text = includePrompt ? copyPayload : formatCopyContext(result, selectedNs, { includePrompt: false });
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsg(includePrompt ? `Copied prompt + ${selectedNs.size} passages` : `Copied ${selectedNs.size} passages`);
+      window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopiedMsg(""), 2400);
+    } catch (e) {
+      setError(`Clipboard copy failed: ${errorMessage(e)}`);
+    }
+  }
+
+  async function extract() {
+    if (!query.trim() || busy || !ids.length) return;
+    setBusy(extractMode === "hybrid" ? "Extracting passages (hybrid)..." : "Extracting passages (keyword)...");
+    setError("");
+    setSavedFile("");
+    try {
+      const data = await api.corpusExtract({
+        articleIds: ids,
+        scopeLabel,
+        query: query.trim(),
+        topK,
+        perPaper,
+        articleTypes,
+        sectionGroups: groups,
+        translate,
+        mode: extractMode,
+        contextWindow,
+      });
+      setResult(data);
+      setSelectedNs(new Set(data.sources.map((s) => s.n)));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function search() {
     if (!query.trim() || busy || !ids.length) return;
-    setBusy(translate ? "Translating & searching..." : "Searching...");
+    setBusy(translate ? "Translating, searching & asking Claude..." : "Searching & asking Claude...");
     setError("");
     try {
       const data = await api.corpusQuery({
@@ -105,6 +166,7 @@ export function RagScreen({ papers, scopeLabel, rxfp1, active, onRemove, onPrevi
         translate,
       });
       setResult(data);
+      setSelectedNs(new Set(data.sources.map((s) => s.n)));
       const saved = await api.saveSession(data);
       setSavedFile(saved.file ?? "");
     } catch (e) {
@@ -117,7 +179,7 @@ export function RagScreen({ papers, scopeLabel, rxfp1, active, onRemove, onPrevi
   function onQueryKey(e: React.KeyboardEvent) {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
-      search();
+      extract();
     }
   }
 
@@ -212,18 +274,37 @@ export function RagScreen({ papers, scopeLabel, rxfp1, active, onRemove, onPrevi
       <section className="query-panel embedded-query">
         <textarea
           className="query-input"
-          placeholder="Ask across the selected papers (Ctrl/⌘+Enter)"
+          placeholder="Search or ask across the selected papers (Ctrl/⌘+Enter extracts passages without calling Claude)"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onQueryKey}
           rows={3}
         />
         <div className="controls">
+          <label className="ctrl" title="Hybrid uses cached vectors + BM25 keywords (~$0.00001/query); Keyword is $0">
+            Mode
+            <select
+              className="mode-select"
+              value={extractMode}
+              onChange={(e) => setExtractMode(e.target.value === "keyword" ? "keyword" : "hybrid")}
+            >
+              <option value="hybrid">Hybrid (vec + kw)</option>
+              <option value="keyword">Keyword ($0)</option>
+            </select>
+          </label>
           <label className="ctrl">
             <input type="checkbox" checked={translate} onChange={(e) => setTranslate(e.target.checked)} />
             JA→EN
           </label>
-          <label className="ctrl" title="Paragraphs passed to the answer model">
+          <label className="ctrl" title="Include the immediately preceding and following paragraph in the same section">
+            <input
+              type="checkbox"
+              checked={contextWindow === 1}
+              onChange={(e) => setContextWindow(e.target.checked ? 1 : 0)}
+            />
+            ±1 ¶
+          </label>
+          <label className="ctrl" title="Paragraphs to extract">
             Top-K
             <input className="topk" type="number" min={1} max={40} value={topK} onChange={(e) => setTopK(Number(e.target.value))} />
           </label>
@@ -231,8 +312,16 @@ export function RagScreen({ papers, scopeLabel, rxfp1, active, onRemove, onPrevi
             Per paper
             <input className="topk" type="number" min={0} max={40} value={perPaper} onChange={(e) => setPerPaper(Number(e.target.value))} />
           </label>
-          <button className="primary" onClick={search} disabled={Boolean(busy) || !query.trim()}>
-            Search
+          <button className="primary" onClick={extract} disabled={Boolean(busy) || !query.trim()}>
+            Extract for copy
+          </button>
+          <button
+            className="primary secondary"
+            onClick={search}
+            disabled={Boolean(busy) || !query.trim()}
+            title="Generate an answer using the Claude API (billed)"
+          >
+            Ask Claude (API)
           </button>
         </div>
         <div className="section-filter">
@@ -275,38 +364,92 @@ export function RagScreen({ papers, scopeLabel, rxfp1, active, onRemove, onPrevi
       {result && (
         <PassageMapContext.Provider value={passageMap}>
           <section className="result">
-            <div className="answer-card">
-              <div className="answer-head">
-                <h2>Answer</h2>
-                {result.model && (
-                  <span className="trans" title={result.model}>
-                    {result.model.split(/,\s*/).map(modelLabel).join(", ")}
-                  </span>
-                )}
-                {result.enQuery !== result.originalQuery && <span className="trans">EN: {result.enQuery}</span>}
-                {result.articleTypes?.length ? (
-                  <span className="trans">
-                    Articles: {result.articleTypes.map((t) => MAIN_ARTICLE_TYPE_LABEL[t]).join(", ")}
-                  </span>
-                ) : null}
-                {result.sectionGroups.length ? (
-                  <span className="trans">Sections: {result.sectionGroups.map((g) => SECTION_GROUP_LABEL[g]).join(", ")}</span>
-                ) : null}
+            {result.answer && (
+              <div className="answer-card">
+                <div className="answer-head">
+                  <h2>Answer</h2>
+                  {result.model && (
+                    <span className="trans" title={result.model}>
+                      {result.model.split(/,\s*/).map(modelLabel).join(", ")}
+                    </span>
+                  )}
+                  {result.enQuery !== result.originalQuery && <span className="trans">EN: {result.enQuery}</span>}
+                  {result.articleTypes?.length ? (
+                    <span className="trans">
+                      Articles: {result.articleTypes.map((t) => MAIN_ARTICLE_TYPE_LABEL[t]).join(", ")}
+                    </span>
+                  ) : null}
+                  {result.sectionGroups.length ? (
+                    <span className="trans">Sections: {result.sectionGroups.map((g) => SECTION_GROUP_LABEL[g]).join(", ")}</span>
+                  ) : null}
+                </div>
+                <MarkdownText className="answer-text" text={result.answer} cite />
+                {savedFile && <div className="saved-note">Saved: {savedFile}</div>}
               </div>
-              <MarkdownText className="answer-text" text={result.answer} cite />
-              {savedFile && <div className="saved-note">Saved: {savedFile}</div>}
+            )}
+            <div className="copy-bar">
+              <div className="copy-bar-info">
+                <strong>
+                  {result.extractOnly
+                    ? `Extracted (${result.searchMode === "keyword" ? "Keyword · $0" : "Hybrid · cached vec + kw"})`
+                    : "Copy context for external LLM"}
+                </strong>
+                <span className="panel-note">
+                  {selectedNs.size}/{result.sources.length} selected · ~{estimatedTokens.toLocaleString()} tok
+                </span>
+                {result.enQuery !== result.originalQuery && <span className="trans">EN: {result.enQuery}</span>}
+                {copiedMsg && <span className="pill ok">{copiedMsg}</span>}
+              </div>
+              <div className="copy-bar-actions">
+                <button
+                  className="primary"
+                  onClick={() => copyToClipboard(true)}
+                  disabled={!selectedNs.size}
+                  title="Copy ready-to-paste instructions, question, and selected passages for ChatGPT / Claude / Gemini"
+                >
+                  Copy prompt + passages ({selectedNs.size})
+                </button>
+                <button
+                  className="primary secondary"
+                  onClick={() => copyToClipboard(false)}
+                  disabled={!selectedNs.size}
+                  title="Copy only the selected passages (for follow-up turns)"
+                >
+                  Passages only
+                </button>
+                <button
+                  className="link-btn"
+                  onClick={() => setSelectedNs(new Set(result.sources.map((s) => s.n)))}
+                  disabled={selectedNs.size === result.sources.length}
+                >
+                  All
+                </button>
+                <button
+                  className="link-btn"
+                  onClick={() => setSelectedNs(new Set())}
+                  disabled={!selectedNs.size}
+                >
+                  None
+                </button>
+              </div>
             </div>
             <div className="sources-head">
               <h2>
-                Passages ({result.sources.length}) · {result.sources.filter((s) => s.cited).length} cited
+                Passages ({result.sources.length})
+                {!result.extractOnly && ` · ${result.sources.filter((s) => s.cited).length} cited`}
               </h2>
             </div>
+            {result.sources.length === 0 && (
+              <div className="panel-note">No matching passages found. Try broader keywords, OR terms, or Hybrid mode.</div>
+            )}
             <div className="sources">
               {result.sources.map((source) => (
                 <CorpusSourceCard
                   key={source.n}
                   source={source}
                   flash={flash === source.n}
+                  selected={selectedNs.has(source.n)}
+                  onToggleSelect={() => toggleSelectPassage(source.n)}
                   onPreview={() =>
                     onPreview(source.articleId, {
                       section: source.section,

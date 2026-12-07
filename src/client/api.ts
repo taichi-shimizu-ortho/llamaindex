@@ -62,6 +62,11 @@ export interface CorpusQueryRequest {
   translate: boolean;
 }
 
+export interface CorpusExtractRequest extends CorpusQueryRequest {
+  mode: "hybrid" | "keyword";
+  contextWindow: 0 | 1;
+}
+
 export const api = {
   status: () => requestJson<Status>("/api/status"),
 
@@ -93,6 +98,7 @@ export const api = {
   // 選んだ論文の埋め込みを先に用意する（キャッシュ済みならすぐ返る）。
   corpusPrepare: (articleIds: string[]) => postJson<CorpusPrepareResult>("/api/corpus/prepare", { articleIds }),
   corpusQuery: (body: CorpusQueryRequest) => postJson<CorpusQueryResult>("/api/corpus/query", body),
+  corpusExtract: (body: CorpusExtractRequest) => postJson<CorpusQueryResult>("/api/corpus/extract", body),
 
   // 録音をそのまま送って日本語で文字起こしする。terms は音声認識に渡す用語のヒント。
   transcribe: (audio: Blob, terms: string[], signal?: AbortSignal) =>

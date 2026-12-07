@@ -26,23 +26,48 @@ function ScoreBar({ score }: { score: number }) {
   );
 }
 
+const RANKING_LABEL: Record<NonNullable<CorpusSource["ranking"]>, string> = {
+  hybrid: "Hybrid",
+  vector: "Vector",
+  legacy_vector: "RXFP1 vector",
+  text_match: "Keyword",
+};
+
 export function CorpusSourceCard({
   source,
   flash,
+  selected,
+  onToggleSelect,
   onPreview,
 }: {
   source: CorpusSource;
   flash: boolean;
+  selected?: boolean;
+  onToggleSelect?: () => void;
   // 論文の本文の中でこの段落を開く
   onPreview: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const preview = source.text.length > 420 ? `${source.text.slice(0, 420)}...` : source.text;
   const section = source.subsection ? `${source.section} > ${source.subsection}` : source.section;
-  const classes = ["source-card", source.cited ? "cited" : "", flash ? "flash" : ""].filter(Boolean).join(" ");
+  const classes = [
+    "source-card",
+    source.cited ? "cited" : "",
+    flash ? "flash" : "",
+    selected === false ? "deselected" : "",
+  ].filter(Boolean).join(" ");
   return (
     <div className={classes} id={`passage-${source.n}`}>
       <div className="source-head">
+        {onToggleSelect && (
+          <input
+            type="checkbox"
+            className="source-check"
+            checked={selected !== false}
+            onChange={onToggleSelect}
+            aria-label={`Include S${source.n} in copy`}
+          />
+        )}
         <span className="source-idx">S{source.n}</span>
         <div className="source-cite">
           <div className="source-citekey">
@@ -56,7 +81,7 @@ export function CorpusSourceCard({
             {section} · ¶{source.paragraphIndex}/{source.totalParagraphs}
           </div>
         </div>
-        {source.ranking ? <span className="pill">{source.ranking === "legacy_vector" ? "RXFP1 vector" : "Text match"}</span>
+        {source.ranking ? <span className="pill">{RANKING_LABEL[source.ranking]}</span>
           : <ScoreBar score={source.score} />}
       </div>
       <div className="source-meta">
@@ -72,7 +97,17 @@ export function CorpusSourceCard({
           Open in paper →
         </button>
       </div>
+      {source.beforeText && (
+        <div className="source-neighbor">
+          <span className="neighbor-tag">Prev ¶</span> {source.beforeText}
+        </div>
+      )}
       <CitedText className="source-text" text={open ? source.text : preview} />
+      {source.afterText && (
+        <div className="source-neighbor">
+          <span className="neighbor-tag">Next ¶</span> {source.afterText}
+        </div>
+      )}
       {source.text.length > 420 && (
         <button className="link-btn" onClick={() => setOpen((v) => !v)}>
           {open ? "Close" : "Show paragraph"}

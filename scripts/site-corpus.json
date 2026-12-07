@@ -1,0 +1,21 @@
+{
+  "origin": "https://corpus-rag-cloud.taichi-8.chatgpt.site",
+  "folderId": "z_HD62AAYR",
+  "articles": {
+    "10.1186/s40798-023-00563-x": {
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": "https://link.springer.com/article/10.1186/s40798-023-00563-x#rightslink",
+      "copyright": "© The Author(s) 2023"
+    },
+    "10.1186/s43019-026-00346-0": {
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": "https://link.springer.com/article/10.1186/s43019-026-00346-0#rightslink",
+      "copyright": "© The Author(s) 2026"
+    },
+    "10.3389/fpubh.2026.1966215": {
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": "https://www.frontiersin.org/journals/public-health/articles/10.3389/fpubh.2026.1966215/full",
+      "copyright": "© 2026 Gençoğlu, Gümüş, Pancar and Makaracı"
+    }
+  }
+}

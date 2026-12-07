@@ -143,7 +143,7 @@ export interface CorpusSource {
   articleId: string;
   label: string;
   score: number;
-  ranking?: "legacy_vector" | "text_match";
+  ranking?: "hybrid" | "vector" | "legacy_vector" | "text_match";
   cited: boolean;
   title: string;
   authors: string;
@@ -158,6 +158,8 @@ export interface CorpusSource {
   paragraphIndex: number;
   totalParagraphs: number;
   text: string;
+  beforeText?: string;
+  afterText?: string;
 }
 
 export interface CorpusQueryResult {
@@ -177,6 +179,9 @@ export interface CorpusQueryResult {
   model: string;
   sources: CorpusSource[];
   searchNotes?: string[];
+  extractOnly?: boolean;
+  searchMode?: "hybrid" | "keyword";
+  contextWindow?: number;
 }
 
 // ---- 音声の速答（/api/corpus/quick が 1 行ずつ送るイベント。server/quickAnswer.ts と同じ形） ----

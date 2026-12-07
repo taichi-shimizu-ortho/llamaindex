@@ -813,6 +813,13 @@ export function loadArticleSet(id: string): ArticleSet {
   return JSON.parse(fs.readFileSync(articleSetPath(safeId), "utf-8")) as ArticleSet;
 }
 
+export function readCatalogArticleSets(ids: ReadonlySet<string>): ArticleSet[] {
+  return [...catalog().values()].filter((entry) => ids.has(entry.id))
+    .map((entry) => entry.source === "canonical"
+      ? projectCanonical(entry.canonical, entry.id)
+      : { ...entry.legacy.set, id: entry.id });
+}
+
 export function resolveArticleId(id: string): string {
   const safeId = safeArticleId(id);
   const entries = catalog();
