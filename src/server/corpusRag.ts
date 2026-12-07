@@ -446,15 +446,68 @@ export async function runCorpusQuery(
   const topK = Math.max(1, Math.min(40, Number(opts.topK ?? 10) || 10));
   const perPaper = Math.max(0, Math.min(40, Number(opts.perPaper ?? 0) || 0));
   const articleTypes = normalizeArticleTypes(opts.articleTypes);
-  const allowedArticleTypes = articleTypes.length ? new Set<MainArticleType | null>(articleTypes) : null;
   const sectionGroups = normalizeGroups(opts.sectionGroups);
+
+  const shouldTranslate = opts.translate ?? hasJapanese(originalQuery);
+  const enQuery = shouldTranslate ? await translateToEnglish(originalQuery) : originalQuery;
+  const { papers, skipped, sources, perPaperCount, searchNotes } = await retrieveCorpusSources(
+    articleIds,
+    enQuery,
+    { topK, perPaper, articleTypes, sectionGroups },
+    services,
+  );
+
+  const { text: answer, model } = await services.synthesize(enQuery, sources);
+  const cited = citedPassages(answer);
+  for (const source of sources) source.cited = cited.has(source.n);
+  for (const [p, count] of perPaperCount) papers[p].hits = count;
+
+  return {
+    scope: "corpus",
+    scopeLabel: String(opts.scopeLabel ?? "").replace(/\s+/g, " ").trim().slice(0, 200),
+    articleIds: papers.map((p) => p.id),
+    papers,
+    skipped,
+    originalQuery,
+    enQuery,
+    articleTypes,
+    sectionGroups,
+    topK,
+    perPaper,
+    answer,
+    model,
+    sources,
+    ...(searchNotes.length ? { searchNotes } : {}),
+  };
+}
+
+export interface CorpusRetrieval {
+  papers: CorpusPaper[];
+  skipped: CorpusSkipped[];
+  sources: CorpusSource[];
+  // papers の添字 -> top-K に入った段落数
+  perPaperCount: Map<number, number>;
+  searchNotes: string[];
+}
+
+// 論文を読み込み、searchQuery で段落を引いて top-K を CorpusSource にする（回答は作らない）。
+// 通常の RAG は英訳したクエリで、音声の速答（quickAnswer.ts）は日本語のまま呼ぶ。
+export async function retrieveCorpusSources(
+  articleIds: unknown,
+  searchQuery: string,
+  opts: { topK: number; perPaper: number; articleTypes?: MainArticleType[]; sectionGroups?: SectionGroup[] },
+  services: { rxfp1QueryVectors: typeof rxfp1QueryVectors } = { rxfp1QueryVectors },
+): Promise<CorpusRetrieval> {
+  const { topK, perPaper } = opts;
+  const articleTypes = opts.articleTypes ?? [];
+  const sectionGroups = opts.sectionGroups ?? [];
+  const allowedArticleTypes = articleTypes.length ? new Set<MainArticleType | null>(articleTypes) : null;
   const allowed = sectionGroups.length ? new Set(sectionGroups) : null;
+  const enQuery = searchQuery;
 
   const { papers, indexes, skipped, rxfp1 } = await loadCorpus(articleIds);
   if (!papers.length) throw new Error(`No searchable papers: ${skipped.map((s) => `${s.id} (${s.error})`).join(", ")}`);
 
-  const shouldTranslate = opts.translate ?? hasJapanese(originalQuery);
-  const enQuery = shouldTranslate ? await translateToEnglish(originalQuery) : originalQuery;
   const passages = indexes.flatMap((index, p) => {
     if (allowedArticleTypes && !allowedArticleTypes.has(papers[p].articleType)) return [];
     return index.paragraphs.flatMap((para, i) =>
@@ -528,26 +581,5 @@ export async function runCorpusQuery(
     };
   });
 
-  const { text: answer, model } = await services.synthesize(enQuery, sources);
-  const cited = citedPassages(answer);
-  for (const source of sources) source.cited = cited.has(source.n);
-  for (const [p, count] of perPaperCount) papers[p].hits = count;
-
-  return {
-    scope: "corpus",
-    scopeLabel: String(opts.scopeLabel ?? "").replace(/\s+/g, " ").trim().slice(0, 200),
-    articleIds: papers.map((p) => p.id),
-    papers,
-    skipped,
-    originalQuery,
-    enQuery,
-    articleTypes,
-    sectionGroups,
-    topK,
-    perPaper,
-    answer,
-    model,
-    sources,
-    ...(searchNotes.length ? { searchNotes } : {}),
-  };
+  return { papers, skipped, sources, perPaperCount, searchNotes };
 }
