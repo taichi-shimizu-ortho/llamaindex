@@ -191,7 +191,7 @@ export function inferMeta(html: string, sourceUrl: string) {
     stripTags(html.match(new RegExp(`<meta[^>]+name=["']${name}["'][^>]+content=["']([^"']+)["']`, "i"))?.[1] ?? "");
   // dc.Identifier は出版社の記事番号（例: Science の "aaa6090"）のこともあるので、DOI の形のものだけ採る。
   const dcDoi = Array.from(html.matchAll(/<meta[^>]+name=["']dc\.identifier["'][^>]+content=["']([^"']+)["']/gi))
-    .map((m) => m[1].trim())
+    .map((m) => m[1].trim().replace(/^doi:\s*/i, ""))
     .find((value) => /^10\.\d{4,9}\//.test(value));
   const doi = meta("citation_doi") || dcDoi || sourceUrl.match(/\b10\.\d{4,9}\/[-._;()/:A-Z0-9]+/i)?.[0] || "";
   const year =

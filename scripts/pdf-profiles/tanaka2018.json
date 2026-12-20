@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "pageCount": 7,
+  "sourceSha256": "2d93309787051f285c1cf91ee583572600a818dab1a92dc792cf3a4dbed2bf1f",
+  "metadata": {
+    "id": "Tanaka2018",
+    "title": "Long-term results of a modified Spitzy shelf operation for developmental dysplasia of the hip in adults and adolescents",
+    "authors": [
+      "Tanaka, Hidetatsu",
+      "Chiba, Daisuke",
+      "Mori, Yu",
+      "Kuwahara, Yoshiyuki",
+      "Baba, Kazuyoshi",
+      "Yamada, Norikazu",
+      "Fujii, Genji",
+      "Itoi, Eiji"
+    ],
+    "journal": "European Journal of Orthopaedic Surgery & Traumatology",
+    "year": "2018",
+    "doi": "10.1007/s00590-018-2191-1",
+    "pmid": "29600385",
+    "sourceUrl": "https://doi.org/10.1007/s00590-018-2191-1",
+    "articleType": "original",
+    "articleTypeSource": "manual"
+  },
+  "dehyphenate": true,
+  "abstractRegions": [
+    { "page": 1, "box": [48, 232, 550, 418] }
+  ],
+  "bodyRegions": [
+    { "page": 1, "box": [48, 456, 296, 594] },
+    { "page": 1, "box": [302, 456, 550, 720] },
+    { "page": 2, "box": [48, 50, 296, 438] },
+    { "page": 2, "box": [302, 50, 550, 438] },
+    { "page": 3, "box": [48, 50, 296, 474] },
+    { "page": 3, "box": [302, 50, 550, 214] },
+    { "page": 4, "box": [48, 50, 296, 286] },
+    { "page": 4, "box": [302, 50, 550, 286] },
+    { "page": 5, "box": [48, 286, 296, 724] },
+    { "page": 5, "box": [302, 286, 550, 724] },
+    { "page": 6, "box": [48, 50, 296, 712] },
+    { "page": 6, "box": [302, 50, 550, 86] }
+  ],
+  "headings": [
+    { "match": "Introduction", "title": "Introduction", "type": "intro" },
+    { "match": "Materials and methods", "title": "Materials and methods", "type": "methods" },
+    { "match": "Patients", "title": "Patients", "type": "methods" },
+    { "match": "Surgical technique", "title": "Surgical technique", "type": "methods" },
+    { "match": "Clinical evaluation", "title": "Clinical evaluation", "type": "methods" },
+    { "match": "Radiological evaluation", "title": "Radiological evaluation", "type": "methods" },
+    { "match": "Statistical analysis", "title": "Statistical analysis", "type": "methods" },
+    { "match": "Results", "title": "Results", "type": "results" },
+    { "match": "Survivorship", "title": "Survivorship", "type": "results" },
+    { "match": "Discussion", "title": "Discussion", "type": "discussion" }
+  ],
+  "figures": [
+    { "title": "Figure 1", "page": 2, "box": [200, 442, 548, 720], "captionBox": [48, 440, 170, 532] },
+    { "title": "Figure 2", "page": 3, "box": [304, 250, 546, 404], "captionBox": [302, 408, 550, 460] },
+    { "title": "Figure 3", "page": 5, "box": [200, 54, 548, 270], "captionBox": [48, 52, 168, 154] }
+  ],
+  "referenceRegions": [
+    { "page": 6, "box": [302, 172, 550, 714] },
+    { "page": 7, "box": [48, 50, 296, 362] },
+    { "page": 7, "box": [302, 50, 550, 344] }
+  ],
+  "expectedReferences": 27,
+  "warnings": [
+    "Tables 1-3 (clinical/radiological values, demographic comparison, and logistic regression on pages 3-4) are not extracted; check them in the PDF."
+  ]
+}

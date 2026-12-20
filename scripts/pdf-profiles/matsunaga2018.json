@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "pageCount": 6,
+  "sourceSha256": "c00d7412d0c1651fe2a55defc80718244ca6840e18290af7186c561d682c924e",
+  "metadata": {
+    "id": "Matsunaga2018",
+    "title": "The prevalence and risk factors for delayed union of the superior pubic ramus at one year after curved periacetabular osteotomy: its risk factor and outcome",
+    "authors": [
+      "Matsunaga, Ayumi",
+      "Akiho, Shunsuke",
+      "Kinoshita, Koichi",
+      "Naito, Masatoshi",
+      "Yamamoto, Takuaki"
+    ],
+    "journal": "International Orthopaedics",
+    "year": "2018",
+    "doi": "10.1007/s00264-017-3706-9",
+    "pmid": "29209742",
+    "sourceUrl": "https://doi.org/10.1007/s00264-017-3706-9",
+    "articleType": "original",
+    "articleTypeSource": "manual"
+  },
+  "dehyphenate": true,
+  "abstractRegions": [
+    { "page": 1, "box": [48, 234, 548, 446] }
+  ],
+  "bodyRegions": [
+    { "page": 1, "box": [48, 478, 294, 616] },
+    { "page": 1, "box": [302, 506, 548, 722] },
+    { "page": 2, "box": [48, 54, 294, 722] },
+    { "page": 2, "box": [302, 54, 548, 722] },
+    { "page": 3, "box": [48, 210, 294, 392] },
+    { "page": 3, "box": [302, 210, 548, 504] },
+    { "page": 4, "box": [302, 54, 548, 472] },
+    { "page": 5, "box": [48, 302, 294, 584] },
+    { "page": 5, "box": [302, 302, 548, 722] },
+    { "page": 6, "box": [48, 50, 294, 162] }
+  ],
+  "headings": [
+    { "match": "Introduction", "title": "Introduction", "type": "intro" },
+    { "match": "Materials and methods", "title": "Materials and methods", "type": "methods" },
+    { "match": "Statistical analysis", "title": "Statistical analysis", "type": "methods" },
+    { "match": "Results", "title": "Results", "type": "results" },
+    { "match": "Discussion", "title": "Discussion", "type": "discussion" },
+    { "match": "Conclusions", "title": "Conclusions", "type": "conclusion" }
+  ],
+  "figures": [
+    { "title": "Figure 1", "page": 3, "box": [228, 50, 548, 198], "captionBox": [48, 52, 164, 112] },
+    { "title": "Figure 2", "page": 4, "box": [228, 484, 548, 716], "captionBox": [48, 486, 168, 622] },
+    { "title": "Figure 3", "page": 5, "box": [228, 50, 548, 284], "captionBox": [48, 52, 168, 200] }
+  ],
+  "referenceRegions": [
+    { "page": 6, "box": [52, 396, 294, 636] },
+    { "page": 6, "box": [306, 54, 548, 636] }
+  ],
+  "expectedReferences": 25,
+  "warnings": [
+    "Tables 1-4 (demographics, comorbidities, radiographic evaluations, and multivariate regression on pages 3-5) are not extracted; check them in the PDF."
+  ]
+}

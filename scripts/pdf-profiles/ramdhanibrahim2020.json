@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "pageCount": 7,
+  "sourceSha256": "abb5442b8b35c9da76f273acf4ff0e1d1a0a110529cd5fab1a749c470d23b0c7",
+  "metadata": {
+    "id": "RamdhanIbrahim2020",
+    "title": "Radiological results of Shelf acetabuloplasty in adolescent hip dysplasia with aspherical femoral head: how to get an ideal placement of the Shelf graft",
+    "authors": [
+      "Ramdhan Ibrahim, Mohd Anuar",
+      "Kamegaya, Makoto",
+      "Morita, Mitsuaki",
+      "Saisu, Takashi",
+      "Kakizaki, Jun",
+      "Oikawa, Yasuhiro"
+    ],
+    "journal": "Journal of Pediatric Orthopaedics B",
+    "year": "2020",
+    "doi": "10.1097/BPB.0000000000000681",
+    "pmid": "31688334",
+    "sourceUrl": "https://doi.org/10.1097/BPB.0000000000000681",
+    "articleType": "original",
+    "articleTypeSource": "manual"
+  },
+  "dehyphenate": true,
+  "abstractRegions": [
+    { "page": 1, "box": [38, 178, 288, 420] },
+    { "page": 1, "box": [295, 178, 540, 325] }
+  ],
+  "bodyRegions": [
+    { "page": 1, "box": [38, 446, 288, 730] },
+    { "page": 1, "box": [295, 446, 546, 730] },
+    { "page": 2, "box": [44, 56, 295, 430] },
+    { "page": 2, "box": [300, 56, 552, 430] },
+    { "page": 3, "box": [38, 56, 288, 476] },
+    { "page": 3, "box": [294, 56, 546, 476] },
+    { "page": 4, "box": [44, 578, 295, 728] },
+    { "page": 4, "box": [300, 286, 552, 728] },
+    { "page": 5, "box": [38, 392, 288, 728] },
+    { "page": 5, "box": [294, 392, 546, 728] },
+    { "page": 6, "box": [44, 628, 295, 722] },
+    { "page": 6, "box": [300, 628, 552, 722] },
+    { "page": 7, "box": [38, 56, 288, 90] }
+  ],
+  "headings": [
+    { "match": "Introduction", "title": "Introduction", "type": "intro" },
+    { "match": "Materials and methods", "title": "Materials and methods", "type": "methods" },
+    { "match": "Surgical technique", "title": "Surgical technique", "type": "methods" },
+    { "match": "Radiological evaluation", "title": "Radiological evaluation", "type": "methods" },
+    { "match": "Clinical evaluation", "title": "Clinical evaluation", "type": "methods" },
+    { "match": "Results", "title": "Results", "type": "results" },
+    { "match": "Over-all results: radiological evaluation", "title": "Over-all results: radiological evaluation", "type": "results" },
+    { "match": "Cutoff value for Shelf graft level (acetabular-Shelf distance)", "title": "Cutoff value for Shelf graft level (acetabular-Shelf distance)", "type": "results" },
+    { "match": "Relationship between the acetabular-Shelf distance and graft resorption percentage", "title": "Relationship between the acetabular-Shelf distance and graft resorption percentage", "type": "results" },
+    { "match": "Relationship between follow-up term and graft resorption percentage", "title": "Relationship between follow-up term and graft resorption percentage", "type": "results" },
+    { "match": "Intraobserver and interobserver reliability", "title": "Intraobserver and interobserver reliability", "type": "results" },
+    { "match": "Discussion", "title": "Discussion", "type": "discussion" }
+  ],
+  "figures": [
+    { "title": "Figure 1", "page": 2, "box": [110, 454, 484, 688], "captionBox": [44, 694, 548, 722] },
+    { "title": "Figure 2", "page": 3, "box": [104, 504, 476, 694], "captionBox": [38, 702, 540, 722] },
+    { "title": "Figure 3", "page": 4, "box": [54, 310, 284, 528], "captionBox": [44, 534, 290, 570] },
+    { "title": "Figure 4", "page": 5, "box": [104, 80, 476, 340], "captionBox": [38, 348, 538, 376] },
+    { "title": "Figure 5", "page": 6, "box": [56, 82, 538, 308], "captionBox": [44, 314, 544, 348] },
+    { "title": "Figure 6", "page": 6, "box": [56, 386, 538, 570], "captionBox": [44, 576, 550, 612] }
+  ],
+  "referenceStyle": "hanging",
+  "referenceRegions": [
+    { "page": 7, "box": [44, 154, 284, 292] },
+    { "page": 7, "box": [298, 58, 544, 296] }
+  ],
+  "expectedReferences": 16,
+  "warnings": [
+    "Table 1 (clinical data and radiological measurements of all 16 cases on page 4) is not extracted; check it in the PDF."
+  ]
+}

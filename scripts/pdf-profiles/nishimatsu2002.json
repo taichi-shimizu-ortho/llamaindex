@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "pageCount": 6,
+  "sourceSha256": "cfb1d9d4d17c77ba900be747b67a7484f211979f608407a73f6ef8b07b190630",
+  "metadata": {
+    "id": "Nishimatsu2002",
+    "title": "The modified Spitzy shelf operation for patients with dysplasia of the hip. A 24-year follow-up study",
+    "authors": [
+      "Nishimatsu, H.",
+      "Iida, H.",
+      "Kawanabe, K.",
+      "Tamura, J.",
+      "Nakamura, T."
+    ],
+    "journal": "The Journal of Bone and Joint Surgery. British Volume",
+    "year": "2002",
+    "doi": "10.1302/0301-620x.84b5.12732",
+    "pmid": "12188478",
+    "sourceUrl": "https://doi.org/10.1302/0301-620x.84b5.12732",
+    "articleType": "original",
+    "articleTypeSource": "manual"
+  },
+  "dehyphenate": true,
+  "textCorrections": {
+    "W e evaluated": "We evaluated",
+    "ﬁ": "fi",
+    "ﬂ": "fl"
+  },
+  "initialSection": {
+    "title": "Introduction",
+    "type": "intro"
+  },
+  "abstractRegions": [
+    { "page": 1, "box": [56, 210, 302, 444] }
+  ],
+  "bodyRegions": [
+    { "page": 1, "box": [56, 480, 302, 588] },
+    { "page": 1, "box": [306, 210, 554, 744] },
+    { "page": 2, "box": [56, 568, 302, 744] },
+    { "page": 2, "box": [306, 564, 554, 744] },
+    { "page": 3, "box": [56, 462, 302, 744] },
+    { "page": 3, "box": [306, 462, 554, 744] },
+    { "page": 4, "box": [56, 462, 302, 744] },
+    { "page": 4, "box": [306, 462, 554, 744] },
+    { "page": 6, "box": [56, 68, 302, 264] }
+  ],
+  "headings": [
+    { "match": "Patients and Methods", "title": "Patients and Methods", "type": "methods" },
+    { "match": "Results", "title": "Results", "type": "results" },
+    { "match": "Discussion", "title": "Discussion", "type": "discussion" }
+  ],
+  "figures": [
+    { "title": "Figure 1", "page": 2, "box": [138, 190, 470, 512], "captionBox": [138, 514, 470, 554] },
+    { "title": "Figure 2", "page": 3, "box": [140, 196, 474, 388], "captionBox": [138, 388, 470, 430] },
+    { "title": "Figure 3", "page": 4, "box": [58, 66, 306, 264], "captionBox": [310, 118, 558, 178] },
+    { "title": "Figure 4", "page": 5, "box": [152, 64, 452, 684], "captionBox": [156, 684, 452, 732] }
+  ],
+  "referenceRegions": [
+    { "page": 6, "box": [60, 322, 302, 430] },
+    { "page": 6, "box": [310, 68, 554, 430] }
+  ],
+  "expectedReferences": 20,
+  "warnings": [
+    "Tables I-III (osteoarthritis score table, radiographic comparison, and additional surgery cases on pages 2-4) are not extracted; check them in the PDF."
+  ]
+}

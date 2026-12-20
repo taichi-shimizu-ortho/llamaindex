@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "pageCount": 5,
+  "sourceSha256": "d1c82028ec7e947f53a6f0762f1b629bf8923bf95b4e009f252575a16eb1c4a5",
+  "metadata": {
+    "id": "Murphy1995",
+    "title": "The prognosis in untreated dysplasia of the hip. A study of radiographic factors that predict the outcome",
+    "authors": [
+      "Murphy, Stephen B.",
+      "Ganz, Reinhold",
+      "Müller, Maurice E."
+    ],
+    "journal": "The Journal of Bone and Joint Surgery. American Volume",
+    "year": "1995",
+    "doi": "10.2106/00004623-199507000-00002",
+    "pmid": "7608241",
+    "sourceUrl": "https://doi.org/10.2106/00004623-199507000-00002",
+    "articleType": "original",
+    "articleTypeSource": "manual"
+  },
+  "dehyphenate": true,
+  "rebuildLines": true,
+  "initialSection": {
+    "title": "Introduction",
+    "type": "intro"
+  },
+  "abstractRegions": [
+    { "page": 1, "box": [50, 168, 294, 402] }
+  ],
+  "bodyRegions": [
+    { "page": 1, "box": [50, 406, 294, 608] },
+    { "page": 1, "box": [302, 168, 548, 306] },
+    { "page": 1, "box": [302, 574, 548, 740] },
+    { "page": 2, "box": [66, 350, 310, 728] },
+    { "page": 2, "box": [318, 38, 548, 70] },
+    { "page": 3, "box": [50, 50, 294, 84] },
+    { "page": 3, "box": [302, 50, 548, 740] },
+    { "page": 4, "box": [66, 44, 312, 532] },
+    { "page": 4, "box": [316, 44, 560, 506] }
+  ],
+  "headings": [
+    { "match": "Materials and Methods", "title": "Materials and Methods", "type": "methods" },
+    { "match": "Results", "title": "Results", "type": "results" },
+    { "match": "Discussion", "title": "Discussion", "type": "discussion" }
+  ],
+  "figures": [
+    { "title": "Figure 1", "page": 1, "box": [304, 310, 546, 544], "captionBox": [304, 544, 546, 570] },
+    { "title": "Figure 2", "page": 2, "box": [68, 38, 308, 280], "captionBox": [68, 280, 308, 344] },
+    { "title": "Figure 3", "page": 2, "box": [318, 74, 548, 396], "captionBox": [318, 396, 548, 442] },
+    { "title": "Figure 4", "page": 2, "box": [318, 448, 548, 690], "captionBox": [318, 690, 548, 726] },
+    { "title": "Figure 5", "page": 3, "box": [50, 88, 294, 360], "captionBox": [50, 360, 294, 412] },
+    { "title": "Figure 6", "page": 3, "box": [50, 416, 294, 684], "captionBox": [50, 684, 294, 738] }
+  ],
+  "referenceStyle": "hanging",
+  "referenceRegions": [
+    { "page": 4, "box": [73, 554, 560, 734] },
+    { "page": 5, "box": [53, 50, 548, 282] }
+  ],
+  "expectedReferences": 22,
+  "warnings": [
+    "Extracted from a 1995 scanned PDF with legacy embedded OCR text; OCR artifacts remain in the text layer (verify exact numbers and quotes against the PDF)."
+  ]
+}

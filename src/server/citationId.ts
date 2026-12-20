@@ -52,6 +52,12 @@ function citationAuthors(html: string): string[] {
     .filter(Boolean);
   if (sdMatches.length) return sdMatches;
 
+  // Fallback to Ovid/LWW HTML structure: <span class="lww-article__contributor">First Last<sup>1</sup>...</span>
+  const ovidMatches = Array.from(html.matchAll(/<span\b[^>]*class=["'][^"']*lww-article__contributor[^"']*["'][^>]*>([\s\S]*?)<\/span>/gi))
+    .map((m) => stripTags(m[1].replace(/<sup\b[\s\S]*?<\/sup>/gi, " ").replace(/<span\b[^>]*orcid[\s\S]*$/i, "")))
+    .filter(Boolean);
+  if (ovidMatches.length) return ovidMatches;
+
   return Array.from(html.matchAll(/<span\b[^>]*class=["'][^"']*surname[^"']*["'][^>]*>([\s\S]*?)<\/span>/gi))
     .map((m) => stripTags(m[1] ?? ""))
     .filter(Boolean);
@@ -59,9 +65,11 @@ function citationAuthors(html: string): string[] {
 
 function yearFromHtml(html: string): string {
   const title = titleTag(html);
+  const ovidToc = html.match(/<a\b[^>]*class=["'][^"']*lww-article__citation-info-toc-link[^"']*["'][^>]*>([\s\S]*?)<\/a>/i)?.[1] ?? "";
   return (
     metaContent(html, "citation_publication_date").match(/\d{4}/)?.[0] ??
     metaContent(html, "dc.Date").match(/\d{4}/)?.[0] ??
+    stripTags(ovidToc).match(/\b(19|20)\d{2}\b/)?.[0] ??
     title.match(/\b(19|20)\d{2}\b/)?.[0] ??
     ""
   );

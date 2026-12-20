@@ -37,6 +37,7 @@ export function snapshotUrl(file: string): string {
 const SUPPORTED_HOSTS = [
   "sciencedirect.com", "onlinelibrary.wiley.com", "journals.sagepub.com", "mdpi.com", "frontiersin.org",
   "academic.oup.com", "iopscience.iop.org", "boneandjoint.org.uk", "dovepress.com", "pmc.ncbi.nlm.nih.gov",
+  "ovid.com",
 ];
 
 export function articleIngestPublisher(url: string): string | null {

@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "pageCount": 5,
+  "sourceSha256": "929afce514530da97c84b0c9cc993131a0e86164ab4a78e02a548bb147061843",
+  "metadata": {
+    "id": "Hamanishi1992",
+    "title": "The Spitzy shelf operation for the dysplastic hip. Retrospective 10 (5-25) year study of 124 cases",
+    "authors": [
+      "Hamanishi, Chiaki",
+      "Tanaka, Seisuke",
+      "Yamamuro, Takao"
+    ],
+    "journal": "Acta Orthopaedica Scandinavica",
+    "year": "1992",
+    "doi": "10.3109/17453679209154781",
+    "pmid": "1609589",
+    "sourceUrl": "https://doi.org/10.3109/17453679209154781",
+    "articleType": "original",
+    "articleTypeSource": "manual"
+  },
+  "dehyphenate": true,
+  "initialSection": {
+    "title": "Introduction",
+    "type": "intro"
+  },
+  "abstractRegions": [
+    { "page": 1, "box": [58, 170, 268, 232] },
+    { "page": 1, "box": [272, 170, 484, 232] }
+  ],
+  "bodyRegions": [
+    { "page": 1, "box": [58, 306, 268, 628] },
+    { "page": 1, "box": [272, 306, 484, 628] },
+    { "page": 2, "box": [58, 400, 268, 686] },
+    { "page": 2, "box": [272, 400, 484, 686] },
+    { "page": 3, "box": [272, 76, 484, 446] },
+    { "page": 4, "box": [358, 76, 486, 688] },
+    { "page": 5, "box": [58, 374, 268, 518] }
+  ],
+  "headings": [
+    { "match": "Patients", "title": "Patients", "type": "methods" },
+    { "match": "Operative procedure (Figure 1)", "title": "Operative procedure", "type": "methods" },
+    { "match": "Combined operation", "title": "Combined operation", "type": "methods" },
+    { "match": "The rating system of the Japanese Orthopedic Association (JOA)", "title": "The rating system of the Japanese Orthopedic Association (JOA)", "type": "methods" },
+    { "match": "Results", "title": "Results", "type": "results" },
+    { "match": "Discussion", "title": "Discussion", "type": "discussion" }
+  ],
+  "figures": [
+    { "title": "Figure 1", "page": 2, "box": [56, 72, 484, 362], "captionBox": [58, 362, 484, 382] },
+    { "title": "Figure 2", "page": 4, "box": [58, 76, 354, 346], "captionBox": [58, 348, 354, 372] },
+    { "title": "Figure 3", "page": 4, "box": [58, 396, 354, 668], "captionBox": [58, 670, 354, 690] },
+    { "title": "Figure 4", "page": 5, "box": [58, 76, 268, 298], "captionBox": [58, 298, 268, 348] }
+  ],
+  "referenceStyle": "hanging",
+  "referenceRegions": [
+    { "page": 5, "box": [273, 94, 484, 480] }
+  ],
+  "warnings": [
+    "Extracted from a 1992 scanned PDF with embedded OCR text; minor OCR artifacts may remain (verify exact numbers against the PDF).",
+    "Tables 1-4 (age distribution, JOA hip-rating system, and score summaries on pages 1 and 3) are not extracted; check them in the PDF."
+  ]
+}
