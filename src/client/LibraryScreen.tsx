@@ -8,6 +8,7 @@ import {
   childFolders,
   documentFolderIds,
   documentLabel,
+  documentSourceLink,
   documentsInFolder,
   flattenFolders,
   folderDescendants,
@@ -26,6 +27,7 @@ import type {
   ReferenceSetSummary,
 } from "./types.js";
 import { ArticleTypeBadge } from "./ArticleTypeBadge.js";
+import { JournalMetricsBadges } from "./JournalMetricsBadges.js";
 import { ZoteroPanel } from "./ZoteroPanel.js";
 
 // corpus RAG が想定する本数の上限。超えても検索はできるが、ボタンで注意を出す。
@@ -447,6 +449,9 @@ function DocumentCard({
   onPreview: () => void;
   onDragItem: (item: DragItem | null) => void;
 }) {
+  const sourceLink = documentSourceLink(set);
+  const hasTags = Boolean(set.articleType || set.impactFactor != null || set.jifQuartile || zoteroKey || selected);
+
   return (
     <article
       className={selected ? "doc-card selected" : "doc-card"}
@@ -466,9 +471,14 @@ function DocumentCard({
       </div>
 
       {/* ラベルはタイトルの横に並べると幅を食うので、タイトルの下に別の行で出す */}
-      {(set.articleType || zoteroKey || selected) && (
+      {hasTags && (
         <div className="doc-tags">
           <ArticleTypeBadge type={set.articleType} />
+          <JournalMetricsBadges
+            impactFactor={set.impactFactor}
+            jifQuartile={set.jifQuartile}
+            note={set.metricsNote}
+          />
           {zoteroKey && (
             <span className="pill zotero-pill" title={`Linked to Zotero item ${zoteroKey}`}>
               Zotero
@@ -478,9 +488,17 @@ function DocumentCard({
         </div>
       )}
 
+      {set.journal && (
+        <div className="doc-journal" title={set.journal}>
+          {set.journal}
+        </div>
+      )}
+
       <div className="doc-meta">
         <span className="doc-id" title={set.id}>{shortName(set)}</span>
-        <span className="doc-origin" title={sourceLabel(set).title}>{sourceLabel(set).text}</span>
+        {!set.canonicalId && (
+          <span className="doc-origin" title={sourceLabel(set).title}>{sourceLabel(set).text}</span>
+        )}
         <span>{set.chunkCount} paragraphs</span>
         <span className={referenceSet ? "" : "warn-text"}>
           {referenceSet
@@ -498,9 +516,9 @@ function DocumentCard({
         )}
       </div>
 
-      {set.sourceUrl && (
-        <a className="meta-doi doc-source" href={set.sourceUrl} target="_blank" rel="noreferrer">
-          {set.sourceUrl}
+      {sourceLink && (
+        <a className="meta-doi doc-source" href={sourceLink.href} target="_blank" rel="noreferrer">
+          {sourceLink.label}
         </a>
       )}
 
@@ -579,7 +597,9 @@ export function LibraryScreen({
     const needle = filter.trim().toLowerCase();
     const filtered = needle
       ? base.filter((set) =>
-          `${set.title ?? ""} ${set.id} ${set.authorYear ?? ""} ${set.sourceUrl ?? ""}`.toLowerCase().includes(needle),
+          `${set.title ?? ""} ${set.journal ?? ""} ${set.id} ${set.authorYear ?? ""} ${set.doi ?? ""} ${set.jifQuartile ?? ""} ${set.sourceUrl ?? ""}`
+            .toLowerCase()
+            .includes(needle),
         )
       : base;
 
@@ -807,7 +827,7 @@ export function LibraryScreen({
               <input
                 className="doc-filter"
                 value={filter}
-                placeholder="Filter by title or ID"
+                placeholder="Filter by title, journal, or ID"
                 onChange={(e) => setFilter(e.target.value)}
               />
               {view !== "all" && view !== "unfiled" && (

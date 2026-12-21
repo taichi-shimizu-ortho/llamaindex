@@ -1,4 +1,5 @@
 import type { MainArticleType } from "../shared/articleType.js";
+import type { JifQuartile } from "../shared/journalMetrics.js";
 
 export interface Status {
   hasApiKey: boolean;
@@ -51,11 +52,16 @@ export interface ArticleSetSummary {
   id: string;
   title: string;
   authors?: string[];
+  journal?: string;
   year?: string;
   sourceUrl: string;
   doi?: string;
   // PubMed での分類（未確認・PubMed に無ければ null）
   articleType?: MainArticleType | null;
+  // pubmed-mcp の IF / Quartile リストとの照合結果
+  impactFactor?: number;
+  jifQuartile?: JifQuartile;
+  metricsNote?: string;
   legacyRxfp1Ids?: string[];
   chunkCount: number;
   createdAt: string;
