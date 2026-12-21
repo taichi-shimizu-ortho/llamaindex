@@ -84,7 +84,19 @@ export function documentSourceLink(set: {
   return null;
 }
 
-// ---- フォルダツリー ----
+// ---- フォルダツリー（Zotero コレクションに一元化、Manuscript のみ別管理） ----
+
+export function zoteroFoldersOnly(folders: LibraryFolder[]): LibraryFolder[] {
+  return folders.filter((folder) => folder.source === "zotero");
+}
+
+export function isManuscriptArticle(set: Pick<ArticleSetSummary, "articleType">): boolean {
+  return set.articleType === "manuscript";
+}
+
+export function manuscriptArticles(sets: ArticleSetSummary[]): ArticleSetSummary[] {
+  return sets.filter(isManuscriptArticle);
+}
 
 export function childFolders(folders: LibraryFolder[], parentId: string | null): LibraryFolder[] {
   return folders
@@ -132,24 +144,36 @@ export function flattenFolders(
   ]);
 }
 
-// 文献が入っているフォルダすべて。置き場所（assignments）に加え、Zotero で複数コレクションに
-// 入っている文献はそのすべてに属するものとして扱う（Zotero のサイドバーと同じ見え方にする）。
+// 文献が所属する Zotero 由来フォルダすべて。Zotero で複数コレクションに入っている文献はそのすべてに属する。
 export function documentFolderIds(library: LibraryState, documentId: string): string[] {
-  const ids = new Set(library.zoteroFolders?.[documentId] ?? []);
+  const zoteroIds = new Set(zoteroFoldersOnly(library.folders).map((folder) => folder.id));
+  const ids = new Set<string>();
+  for (const id of library.zoteroFolders?.[documentId] ?? []) {
+    if (zoteroIds.has(id)) ids.add(id);
+  }
   const primary = library.assignments[documentId];
-  if (primary) ids.add(primary);
+  if (primary && zoteroIds.has(primary)) ids.add(primary);
   return [...ids];
 }
 
-// 指定フォルダに属するドキュメント。includeSubfolders で子孫フォルダの分も含める。
+// Zotero のどのコレクションにも入っていない通常論文（Manuscript は別枠で管理するため除外）。
+export function unfiledArticles(sets: ArticleSetSummary[], library: LibraryState): ArticleSetSummary[] {
+  return sets.filter((set) => !isManuscriptArticle(set) && documentFolderIds(library, set.id).length === 0);
+}
+
+// 指定 Zotero フォルダに属するドキュメント。includeSubfolders で子孫フォルダの分も含める。
+// Manuscript は Zotero とは別管理のため含めない。
 export function documentsInFolder(
   sets: ArticleSetSummary[],
   library: LibraryState,
   folderId: string,
   includeSubfolders: boolean,
 ): ArticleSetSummary[] {
-  const targets = includeSubfolders ? folderDescendants(library.folders, folderId) : new Set([folderId]);
-  return sets.filter((set) => documentFolderIds(library, set.id).some((id) => targets.has(id)));
+  const zoteroFolders = zoteroFoldersOnly(library.folders);
+  const targets = includeSubfolders ? folderDescendants(zoteroFolders, folderId) : new Set([folderId]);
+  return sets.filter(
+    (set) => !isManuscriptArticle(set) && documentFolderIds(library, set.id).some((id) => targets.has(id)),
+  );
 }
 
 // RAG 画面・保存する md に出すスコープ名。

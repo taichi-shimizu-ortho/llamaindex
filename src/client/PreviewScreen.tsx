@@ -4,7 +4,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "./api.js";
 import { ArticleContentBrowser, locateParagraph, ReferenceRow, TARGET_PARAGRAPH_ID } from "./ArticleBrowser.js";
 import { ArticleTypeBadge } from "./ArticleTypeBadge.js";
-import { authorYearLabel, cleanDoi, documentLabel, documentsInFolder, flattenFolders, matchingReferenceSet, shortName, sourceLabel } from "./documents.js";
+import {
+  authorYearLabel,
+  cleanDoi,
+  documentLabel,
+  documentsInFolder,
+  flattenFolders,
+  manuscriptArticles,
+  matchingReferenceSet,
+  shortName,
+  sourceLabel,
+  unfiledArticles,
+  zoteroFoldersOnly,
+} from "./documents.js";
 import { JournalMetricsBadges } from "./JournalMetricsBadges.js";
 import { ReferenceMapContext } from "./markdown.js";
 import type {
@@ -101,14 +113,18 @@ export function PreviewScreen({
     [referenceSet],
   );
 
+  const zoteroFolders = useMemo(() => zoteroFoldersOnly(library.folders), [library.folders]);
+
   // フォルダで絞ってから「著者, 年」順に並べる。同じ表記が重なるときは id を添えて見分ける。
   const folderSets = useMemo(() => {
     const base =
       folderView === "all"
         ? articleSets
-        : folderView === "unfiled"
-          ? articleSets.filter((set) => !library.assignments[set.id])
-          : documentsInFolder(articleSets, library, folderView, true);
+        : folderView === "manuscripts"
+          ? manuscriptArticles(articleSets)
+          : folderView === "unfiled"
+            ? unfiledArticles(articleSets, library)
+            : documentsInFolder(articleSets, library, folderView, true);
     const labelCounts = new Map<string, number>();
     for (const set of base) labelCounts.set(authorYearLabel(set), (labelCounts.get(authorYearLabel(set)) ?? 0) + 1);
     return base
@@ -151,8 +167,9 @@ export function PreviewScreen({
           aria-label="Folder to pick a paper from"
         >
           <option value="all">All documents</option>
+          <option value="manuscripts">Manuscripts</option>
           <option value="unfiled">Unfiled</option>
-          {flattenFolders(library.folders).map(({ folder, depth }) => (
+          {flattenFolders(zoteroFolders).map(({ folder, depth }) => (
             <option key={folder.id} value={folder.id}>
               {`${"\u00a0\u00a0".repeat(depth)}${folder.name}`}
             </option>

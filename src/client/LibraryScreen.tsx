@@ -1,5 +1,5 @@
 // ドキュメント選択・取り込み画面。
-// 取り込んだ主論文JSONをフォルダに整理し、複数論文RAGの対象を決める。
+// フォルダ分けは Zotero コレクションに一元化し、未出版原稿（Manuscript）のみ別枠で管理する。
 // 基本はフォルダ（Zotero コレクション）単位で「Ask this folder」、細かく足し引きしたいときはチェックで選ぶ。
 import { useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "./api.js";
@@ -10,13 +10,15 @@ import {
   documentLabel,
   documentSourceLink,
   documentsInFolder,
-  flattenFolders,
-  folderDescendants,
   folderPath,
   formatDate,
+  isManuscriptArticle,
+  manuscriptArticles,
   matchingReferenceSet,
   shortName,
   sourceLabel,
+  unfiledArticles,
+  zoteroFoldersOnly,
 } from "./documents.js";
 import type {
   ArticleSetSummary,
@@ -33,12 +35,8 @@ import { ZoteroPanel } from "./ZoteroPanel.js";
 // corpus RAG が想定する本数の上限。超えても検索はできるが、ボタンで注意を出す。
 const CORPUS_SOFT_LIMIT = 30;
 
-// 左ペインで選択中の絞り込み。フォルダIDそのものも入る。
-type FolderView = "all" | "unfiled" | string;
-
-type DragItem = { kind: "document" | "folder"; id: string };
-
-type EditState = { mode: "create"; parentId: string | null } | { mode: "rename"; id: string };
+// 左ペインで選択中の絞り込み。Zotero フォルダIDそのものも入る。
+type FolderView = "all" | "manuscripts" | "unfiled" | string;
 
 interface LibraryScreenProps {
   articleSets: ArticleSetSummary[];
@@ -62,36 +60,11 @@ interface LibraryScreenProps {
   onError: (message: string) => void;
 }
 
-function FolderSelect({
-  folders,
-  value,
-  onChange,
-  ariaLabel,
-}: {
-  folders: LibraryFolder[];
-  value: string;
-  onChange: (folderId: string) => void;
-  ariaLabel?: string;
-}) {
-  return (
-    <select aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">Unfiled</option>
-      {flattenFolders(folders).map(({ folder, depth }) => (
-        <option key={folder.id} value={folder.id}>
-          {`${"  ".repeat(depth)}${folder.name}`}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 function ImportPanel({
-  folders,
   onImported,
   onError,
 }: {
-  folders: LibraryFolder[];
-  onImported: (report: ImportReport, folderId: string) => Promise<void>;
+  onImported: (report: ImportReport) => Promise<void>;
   onError: (message: string) => void;
 }) {
   const [mode, setMode] = useState<"url" | "html">("url");
@@ -99,7 +72,6 @@ function ImportPanel({
   const [html, setHtml] = useState("");
   const [title, setTitle] = useState("");
   const [limit, setLimit] = useState("");
-  const [folderId, setFolderId] = useState("");
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<ImportReport | null>(null);
 
@@ -119,7 +91,7 @@ function ImportPanel({
     try {
       const result = await api.importDocument(body);
       setReport(result);
-      await onImported(result, folderId);
+      await onImported(result);
       if (mode === "html") setHtml("");
     } catch (e) {
       onError(errorMessage(e));
@@ -156,10 +128,6 @@ function ImportPanel({
         <label className="field">
           <span>Title (optional)</span>
           <input value={title} placeholder="Auto-detected" onChange={(e) => setTitle(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>Folder</span>
-          <FolderSelect folders={folders} value={folderId} onChange={setFolderId} ariaLabel="Import into folder" />
         </label>
         <label className="field">
           <span>Reference limit (optional)</span>
@@ -230,19 +198,8 @@ function FolderNode({
   counts,
   view,
   expanded,
-  edit,
-  draft,
-  dragItem,
-  dropTarget,
   onToggle,
   onSelect,
-  onEdit,
-  onDraft,
-  onSubmitEdit,
-  onDelete,
-  onDragItem,
-  onDropTarget,
-  onDrop,
 }: {
   folder: LibraryFolder;
   folders: LibraryFolder[];
@@ -250,60 +207,17 @@ function FolderNode({
   counts: Map<string, number>;
   view: FolderView;
   expanded: Set<string>;
-  edit: EditState | null;
-  draft: string;
-  dragItem: DragItem | null;
-  dropTarget: string | null;
   onToggle: (id: string) => void;
   onSelect: (view: FolderView) => void;
-  onEdit: (edit: EditState | null) => void;
-  onDraft: (value: string) => void;
-  onSubmitEdit: () => void;
-  onDelete: (folder: LibraryFolder) => void;
-  onDragItem: (item: DragItem | null) => void;
-  onDropTarget: (id: string | null) => void;
-  onDrop: (target: string | null) => void;
 }) {
   const children = childFolders(folders, folder.id);
   const isOpen = expanded.has(folder.id);
-  // Zoteroコレクション由来のフォルダは名前・階層がZotero側で決まる。
-  // ここで編集しても次の同期で戻るだけなので、変更操作は無効にしておく。
-  const fromZotero = folder.source === "zotero";
-  const zoteroHint = "This folder comes from a Zotero collection. Rename or delete it in Zotero.";
-  const isRenaming = edit?.mode === "rename" && edit.id === folder.id;
-  const isCreatingHere = edit?.mode === "create" && edit.parentId === folder.id;
-  // 自分自身や子孫の上にはドロップさせない（サーバ側でも弾くが、UI上も無効化する）。
-  const canDrop =
-    dragItem !== null && !(dragItem.kind === "folder" && dragItem.id === folder.id);
 
   return (
     <li className="folder-item">
       <div
-        className={[
-          "folder-row",
-          view === folder.id ? "active" : "",
-          dropTarget === folder.id ? "drop-target" : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
+        className={view === folder.id ? "folder-row active" : "folder-row"}
         style={{ paddingLeft: `${6 + depth * 14}px` }}
-        draggable={!isRenaming && !fromZotero}
-        onDragStart={() => onDragItem({ kind: "folder", id: folder.id })}
-        onDragEnd={() => {
-          onDragItem(null);
-          onDropTarget(null);
-        }}
-        onDragOver={(e) => {
-          if (!canDrop) return;
-          e.preventDefault();
-          onDropTarget(folder.id);
-        }}
-        onDragLeave={() => onDropTarget(null)}
-        onDrop={(e) => {
-          if (!canDrop) return;
-          e.preventDefault();
-          onDrop(folder.id);
-        }}
       >
         <button
           className="folder-twisty"
@@ -314,80 +228,11 @@ function FolderNode({
           {children.length ? (isOpen ? "▾" : "▸") : "·"}
         </button>
 
-        {isRenaming ? (
-          <input
-            className="folder-input"
-            autoFocus
-            value={draft}
-            onChange={(e) => onDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") onSubmitEdit();
-              if (e.key === "Escape") onEdit(null);
-            }}
-            onBlur={onSubmitEdit}
-          />
-        ) : (
-          <button className="folder-open" onClick={() => onSelect(folder.id)} title={folderPath(folders, folder.id)}>
-            <span className="folder-name">{folder.name}</span>
-            {fromZotero && (
-              <span className="folder-badge" title={zoteroHint}>
-                Z
-              </span>
-            )}
-            <span className="folder-count">{counts.get(folder.id) ?? 0}</span>
-          </button>
-        )}
-
-        <span className="folder-actions">
-          <button
-            className="icon-btn"
-            title="New subfolder"
-            onClick={() => {
-              onDraft("");
-              onEdit({ mode: "create", parentId: folder.id });
-              if (!isOpen) onToggle(folder.id);
-            }}
-          >
-            +
-          </button>
-          <button
-            className="icon-btn"
-            title={fromZotero ? zoteroHint : "Rename folder"}
-            disabled={fromZotero}
-            onClick={() => {
-              onDraft(folder.name);
-              onEdit({ mode: "rename", id: folder.id });
-            }}
-          >
-            ✎
-          </button>
-          <button
-            className="icon-btn"
-            title={fromZotero ? zoteroHint : "Delete folder"}
-            disabled={fromZotero}
-            onClick={() => onDelete(folder)}
-          >
-            ×
-          </button>
-        </span>
+        <button className="folder-open" onClick={() => onSelect(folder.id)} title={folderPath(folders, folder.id)}>
+          <span className="folder-name">{folder.name}</span>
+          <span className="folder-count">{counts.get(folder.id) ?? 0}</span>
+        </button>
       </div>
-
-      {isCreatingHere && (
-        <div className="folder-row" style={{ paddingLeft: `${20 + depth * 14}px` }}>
-          <input
-            className="folder-input"
-            autoFocus
-            placeholder="New folder name"
-            value={draft}
-            onChange={(e) => onDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") onSubmitEdit();
-              if (e.key === "Escape") onEdit(null);
-            }}
-            onBlur={onSubmitEdit}
-          />
-        </div>
-      )}
 
       {isOpen && children.length > 0 && (
         <ul className="folder-list">
@@ -400,19 +245,8 @@ function FolderNode({
               counts={counts}
               view={view}
               expanded={expanded}
-              edit={edit}
-              draft={draft}
-              dragItem={dragItem}
-              dropTarget={dropTarget}
               onToggle={onToggle}
               onSelect={onSelect}
-              onEdit={onEdit}
-              onDraft={onDraft}
-              onSubmitEdit={onSubmitEdit}
-              onDelete={onDelete}
-              onDragItem={onDragItem}
-              onDropTarget={onDropTarget}
-              onDrop={onDrop}
             />
           ))}
         </ul>
@@ -424,41 +258,35 @@ function FolderNode({
 function DocumentCard({
   set,
   folders,
-  folderId,
+  folderIds,
   referenceSet,
   selected,
   zoteroKey,
   zoteroAdded,
-  otherFolderIds,
   onToggle,
-  onAssign,
   onPreview,
-  onDragItem,
 }: {
   set: ArticleSetSummary;
   folders: LibraryFolder[];
-  folderId: string;
-  // 置き場所以外に入っている Zotero コレクション（フォルダ単位の RAG ではそちらにも含まれる）
-  otherFolderIds: string[];
+  // 所属する Zotero コレクションの id（複数所属あり）
+  folderIds: string[];
   referenceSet?: ReferenceSetSummary;
   selected: boolean;
   zoteroKey?: string;
   zoteroAdded?: string;
   onToggle: () => void;
-  onAssign: (folderId: string) => void;
   onPreview: () => void;
-  onDragItem: (item: DragItem | null) => void;
 }) {
   const sourceLink = documentSourceLink(set);
   const hasTags = Boolean(set.articleType || set.impactFactor != null || set.jifQuartile || zoteroKey || selected);
+  const folderLabel = isManuscriptArticle(set)
+    ? "Manuscript"
+    : folderIds.length
+      ? folderIds.map((id) => folderPath(folders, id)).filter(Boolean).join(", ")
+      : "Unfiled";
 
   return (
-    <article
-      className={selected ? "doc-card selected" : "doc-card"}
-      draggable
-      onDragStart={() => onDragItem({ kind: "document", id: set.id })}
-      onDragEnd={() => onDragItem(null)}
-    >
+    <article className={selected ? "doc-card selected" : "doc-card"}>
       <div className="doc-card-head">
         <input
           className="doc-select"
@@ -509,11 +337,6 @@ function DocumentCard({
             : "No reference JSON"}
         </span>
         {zoteroAdded && <span title="Date added in Zotero">Added {formatDate(zoteroAdded)}</span>}
-        {otherFolderIds.length > 0 && (
-          <span title="Also in these Zotero collections; folder-scoped RAG includes it there too">
-            Also in {otherFolderIds.map((id) => folderPath(folders, id)).join(", ")}
-          </span>
-        )}
       </div>
 
       {sourceLink && (
@@ -523,10 +346,16 @@ function DocumentCard({
       )}
 
       <div className="doc-actions">
-        <label className="ctrl">
-          Folder
-          <FolderSelect folders={folders} value={folderId} onChange={onAssign} ariaLabel="Move document to folder" />
-        </label>
+        <span
+          className="doc-folder-label"
+          title={
+            isManuscriptArticle(set)
+              ? "Managed separately from Zotero collections"
+              : "Managed via Zotero collections"
+          }
+        >
+          {folderLabel}
+        </span>
         <button className="ghost doc-preview-btn" onClick={onPreview}>
           Preview
         </button>
@@ -559,12 +388,8 @@ export function LibraryScreen({
   const [includeSubfolders, setIncludeSubfolders] = useState(true);
   const [filter, setFilter] = useState("");
   const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
-  const [edit, setEdit] = useState<EditState | null>(null);
-  const [draft, setDraft] = useState("");
-  const [dragItem, setDragItem] = useState<DragItem | null>(null);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
 
-  const { folders, assignments } = library;
+  const zoteroFolders = useMemo(() => zoteroFoldersOnly(library.folders), [library.folders]);
   const zoteroDates = library.zoteroDates ?? {};
 
   const referenceByDocument = useMemo(() => {
@@ -576,24 +401,27 @@ export function LibraryScreen({
     return map;
   }, [articleSets, referenceSets]);
 
-  // 各フォルダの件数は子孫を含めた合計で出す（畳んでいても中身の量が分かる）。
+  // 各 Zotero フォルダの件数は子孫を含めた合計で出す（畳んでいても中身の量が分かる）。
   const counts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const folder of folders) {
+    for (const folder of zoteroFolders) {
       map.set(folder.id, documentsInFolder(articleSets, library, folder.id, true).length);
     }
     return map;
-  }, [articleSets, library, folders]);
+  }, [articleSets, library, zoteroFolders]);
 
-  const unfiledCount = articleSets.filter((set) => !assignments[set.id]).length;
+  const manuscriptsCount = useMemo(() => manuscriptArticles(articleSets).length, [articleSets]);
+  const unfiledCount = useMemo(() => unfiledArticles(articleSets, library).length, [articleSets, library]);
 
   const visibleDocuments = useMemo(() => {
     const base =
       view === "all"
         ? articleSets
-        : view === "unfiled"
-          ? articleSets.filter((set) => !assignments[set.id])
-          : documentsInFolder(articleSets, library, view, includeSubfolders);
+        : view === "manuscripts"
+          ? manuscriptArticles(articleSets)
+          : view === "unfiled"
+            ? unfiledArticles(articleSets, library)
+            : documentsInFolder(articleSets, library, view, includeSubfolders);
     const needle = filter.trim().toLowerCase();
     const filtered = needle
       ? base.filter((set) =>
@@ -619,10 +447,10 @@ export function LibraryScreen({
       if (va === vb) return documentLabel(a).localeCompare(documentLabel(b));
       return sortDir === "desc" ? vb - va : va - vb;
     });
-  }, [articleSets, library, assignments, view, includeSubfolders, filter, sortDir, zoteroDates]);
+  }, [articleSets, library, view, includeSubfolders, filter, sortDir, zoteroDates]);
 
   // 「Ask this folder」の対象。タイトル絞り込みは表示用なので、フォルダの中身全体を数える。
-  const folderView = view !== "all" && view !== "unfiled" ? view : null;
+  const folderView = view !== "all" && view !== "manuscripts" && view !== "unfiled" ? view : null;
   const folderDocuments = useMemo(
     () => (folderView ? documentsInFolder(articleSets, library, folderView, includeSubfolders) : []),
     [articleSets, library, folderView, includeSubfolders],
@@ -635,22 +463,20 @@ export function LibraryScreen({
   const allVisibleSelected = visibleDocuments.length > 0 && visibleSelected === visibleDocuments.length;
 
   const viewTitle =
-    view === "all" ? "All documents" : view === "unfiled" ? "Unfiled" : folderPath(folders, view) || "Folder";
+    view === "all"
+      ? "All documents"
+      : view === "manuscripts"
+        ? "Manuscripts"
+        : view === "unfiled"
+          ? "Unfiled"
+          : folderPath(zoteroFolders, view) || "Folder";
 
   // Zotero同期などで表示中のフォルダが消えたら全件表示に戻す。
   useEffect(() => {
-    if (view !== "all" && view !== "unfiled" && !folders.some((folder) => folder.id === view)) {
+    if (folderView && !zoteroFolders.some((folder) => folder.id === folderView)) {
       setView("all");
     }
-  }, [folders, view]);
-
-  async function run(action: () => Promise<LibraryState>) {
-    try {
-      onLibraryChange(await action());
-    } catch (e) {
-      onError(errorMessage(e));
-    }
-  }
+  }, [zoteroFolders, folderView]);
 
   function toggleFolder(id: string) {
     setExpanded((prev) => {
@@ -661,47 +487,15 @@ export function LibraryScreen({
     });
   }
 
-  async function submitEdit() {
-    const current = edit;
-    const name = draft.trim();
-    setEdit(null);
-    setDraft("");
-    if (!current || !name) return;
-    if (current.mode === "create") await run(() => api.createFolder(name, current.parentId));
-    else await run(() => api.renameFolder(current.id, name));
-  }
-
-  async function deleteFolder(folder: LibraryFolder) {
-    const confirmed = window.confirm(
-      `Delete the folder "${folder.name}"?\nSubfolders are deleted too. The documents themselves are kept and become unfiled.`,
-    );
-    if (!confirmed) return;
-    // 消えるフォルダ（子孫を含む）を表示中なら、選択を全件に戻す。
-    if (folderDescendants(folders, folder.id).has(view)) setView("all");
-    await run(() => api.deleteFolder(folder.id));
-  }
-
-  // フォルダ行 / Unfiled 行へのドロップ。target が null ならルート（未分類）。
-  async function handleDrop(target: string | null) {
-    const item = dragItem;
-    setDragItem(null);
-    setDropTarget(null);
-    if (!item) return;
-    if (item.kind === "document") await run(() => api.assignDocument(item.id, target));
-    else if (item.id !== target) await run(() => api.moveFolder(item.id, target));
-  }
-
-  async function handleImported(report: ImportReport, folderId: string) {
+  async function handleImported(report: ImportReport) {
     await onRefresh();
-    const importedId = report.article?.id;
-    if (importedId && folderId) await run(() => api.assignDocument(importedId, folderId));
-    if (importedId) setView(folderId || "unfiled");
+    if (report.article?.id) setView("unfiled");
   }
 
   return (
     <div className="library-screen">
       <div className="library-top">
-        <ImportPanel folders={folders} onImported={handleImported} onError={onError} />
+        <ImportPanel onImported={handleImported} onError={onError} />
         <ZoteroPanel library={library} onLibraryChange={onLibraryChange} onError={onError} />
       </div>
 
@@ -709,15 +503,7 @@ export function LibraryScreen({
         <aside className="tool-panel folder-pane">
           <div className="panel-head">
             <h2>Folders</h2>
-            <button
-              className="ghost"
-              onClick={() => {
-                setDraft("");
-                setEdit({ mode: "create", parentId: null });
-              }}
-            >
-              + Folder
-            </button>
+            <span className="panel-note" title="Collections are synced from Zotero">Zotero</span>
           </div>
 
           <ul className="folder-list">
@@ -734,85 +520,57 @@ export function LibraryScreen({
             </li>
 
             <li className="folder-item">
-              <div
-                className={[
-                  "folder-row",
-                  view === "unfiled" ? "active" : "",
-                  dropTarget === "__root__" ? "drop-target" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                title="Drop here to remove a document from its folder, or to move a folder to the top level"
-                onDragOver={(e) => {
-                  if (!dragItem) return;
-                  e.preventDefault();
-                  setDropTarget("__root__");
-                }}
-                onDragLeave={() => setDropTarget(null)}
-                onDrop={(e) => {
-                  if (!dragItem) return;
-                  e.preventDefault();
-                  handleDrop(null);
-                }}
-              >
+              <div className={view === "manuscripts" ? "folder-row active" : "folder-row"}>
                 <span className="folder-twisty" aria-hidden="true">
                   ·
                 </span>
-                <button className="folder-open" onClick={() => setView("unfiled")}>
+                <button
+                  className="folder-open"
+                  onClick={() => setView("manuscripts")}
+                  title="Unpublished manuscripts (managed separately from Zotero)"
+                >
+                  <span className="folder-name">Manuscripts</span>
+                  <span className="folder-count">{manuscriptsCount}</span>
+                </button>
+              </div>
+            </li>
+
+            <li className="folder-item">
+              <div className={view === "unfiled" ? "folder-row active" : "folder-row"}>
+                <span className="folder-twisty" aria-hidden="true">
+                  ·
+                </span>
+                <button
+                  className="folder-open"
+                  onClick={() => setView("unfiled")}
+                  title="Papers not assigned to any Zotero collection"
+                >
                   <span className="folder-name">Unfiled</span>
                   <span className="folder-count">{unfiledCount}</span>
                 </button>
               </div>
             </li>
 
-            {childFolders(folders, null).map((folder) => (
+            {zoteroFolders.length > 0 && <li className="folder-divider" aria-hidden="true" />}
+
+            {childFolders(zoteroFolders, null).map((folder) => (
               <FolderNode
                 key={folder.id}
                 folder={folder}
-                folders={folders}
+                folders={zoteroFolders}
                 depth={0}
                 counts={counts}
                 view={view}
                 expanded={expanded}
-                edit={edit}
-                draft={draft}
-                dragItem={dragItem}
-                dropTarget={dropTarget}
                 onToggle={toggleFolder}
                 onSelect={setView}
-                onEdit={setEdit}
-                onDraft={setDraft}
-                onSubmitEdit={submitEdit}
-                onDelete={deleteFolder}
-                onDragItem={setDragItem}
-                onDropTarget={setDropTarget}
-                onDrop={handleDrop}
               />
             ))}
-
-            {edit?.mode === "create" && edit.parentId === null && (
-              <li className="folder-item">
-                <div className="folder-row" style={{ paddingLeft: "20px" }}>
-                  <input
-                    className="folder-input"
-                    autoFocus
-                    placeholder="New folder name"
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") submitEdit();
-                      if (e.key === "Escape") setEdit(null);
-                    }}
-                    onBlur={submitEdit}
-                  />
-                </div>
-              </li>
-            )}
           </ul>
 
-          {!folders.length && (
+          {!zoteroFolders.length && (
             <p className="panel-note folder-hint">
-              Create a folder, then drag documents onto it — or pick a folder from a card.
+              Sync with Zotero above to load collections. Organize folders in Zotero.
             </p>
           )}
         </aside>
@@ -830,7 +588,7 @@ export function LibraryScreen({
                 placeholder="Filter by title, journal, or ID"
                 onChange={(e) => setFilter(e.target.value)}
               />
-              {view !== "all" && view !== "unfiled" && (
+              {folderView && (
                 <label className="ctrl">
                   <input
                     type="checkbox"
@@ -913,17 +671,14 @@ export function LibraryScreen({
                 <DocumentCard
                   key={set.id}
                   set={set}
-                  folders={folders}
-                  folderId={assignments[set.id] ?? ""}
+                  folders={zoteroFolders}
+                  folderIds={documentFolderIds(library, set.id)}
                   referenceSet={referenceByDocument.get(set.id)}
                   selected={selected.has(set.id)}
                   zoteroKey={library.zoteroLinks?.[set.id]}
                   zoteroAdded={zoteroDates[set.id]}
-                  otherFolderIds={documentFolderIds(library, set.id).filter((id) => id !== assignments[set.id])}
                   onToggle={() => onSelect([set.id], !selected.has(set.id))}
-                  onAssign={(folderId) => run(() => api.assignDocument(set.id, folderId || null))}
                   onPreview={() => onPreview(set.id)}
-                  onDragItem={setDragItem}
                 />
               ))}
             </div>
