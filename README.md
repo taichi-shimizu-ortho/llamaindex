@@ -327,14 +327,21 @@ npm run migrate:library
 移行後は Documents 画面で手動フォルダ・Zotero 由来フォルダ・各文献の振り分けと「Also in …」が以前と同じか確かめ、
 50_article-json でも同じフォルダ構成が見えることを確かめる。
 
-### 原稿レビュー（Manuscript）の Word 読み込み
+### 原稿レビュー（Manuscript）
+
+Word 原稿の 1 段落と、その段落が引用している文献の抜粋を、指示文と一緒に md としてコピーする。
+判定や下書きは、それをブラウザの LLM（Monica など）に貼り付けて得る。Manuscript 画面では回答生成の API を呼ばない。
 
 1. `article-ingest/docx` の `readDocx` が、Word を論文と同じ形の構造化 JSON（`Article`）にする。**保存はしない**（書きかけの原稿をコーパス検索に混ぜないため）。
 2. `src/server/manuscriptDocx.ts` が、そこからレビューに使う節・段落・文ごとの引用番号を取り出す。
 
 見出し・抄録・引用形式（上付き / `[1]` / `(1)`）の判定は `article-ingest/src/tools/importDocx.py` にだけ置く。
-読み飛ばした段落、長すぎる抄録、欠けた節、文献リストに無い引用番号は警告になり、レビュー結果の Unresolved items に出る。
+読み飛ばした段落、長すぎる抄録、欠けた節、文献リストに無い引用番号、EndNote の未整形の引用は警告になり、画面の抜粋の上に出る。
 抄録はレビューの対象に入れない。
+
+照合も Discussion の下書きも 1 段落ずつ行う（貼り付ける量と、読む量を抑えるため）。長い段落は 1 文だけを選んでコピーできる。
+抜粋は文ごとに、引用文献 1 本につき 4 段落まで。プロンプト中の `[E1]` は画面の抜粋の番号と同じなので、回答の根拠をその場で確かめられる。
+指示文は `src/shared/manuscriptPrompt.ts` にある。「RXFP1 folder」で関連文献か下書き用の文献を探すときだけ、検索語の埋め込みに OpenAI API を使う。
 
 ### RXFP1フォルダと旧データの移行
 
@@ -396,9 +403,9 @@ http://localhost:5174
 - 1Password 側は「API認証情報」カテゴリのアイテムで、鍵は `credential` フィールド。名前を変えたら `.env.1password` も直す。
 - 取り込みスクリプト（`ingest*`, `import:structured`）は API を使わないので `op` を通しません。
 
-- RAG 画面は回答を生成しない。Claude の API（`ANTHROPIC_API_KEY`）を使うのは、原稿レビュー（Manuscript、`claude-sonnet-5-5`）と音声の速答（Voice、`claude-haiku-5-5`）だけ。原稿レビューが安全上の理由で断られたときは、サーバ側で代替モデルに回します（`fallbacks: "default"`）。
+- RAG 画面と Manuscript 画面は回答を生成しない。Claude の API（`ANTHROPIC_API_KEY`）を使うのは、音声の速答（Voice、`claude-haiku-5-5`）だけ。
 - 本文の埋め込みは、既定ではローカルの EmbeddingGemma for Biomedicine（鍵は不要）。`EMBED_PROVIDER=openai` のときだけ OpenAI の `text-embedding-3-small` を使う。JA→EN 翻訳は OpenAI（`OPENAI_API_KEY`）。
-- 使っている埋め込みモデルは画面右上に表示します。原稿レビューのモデルは Manuscript 画面でだけ表示します。
+- 使っている埋め込みモデルは画面右上に表示します。
 
 ## アーカイブ
 

@@ -1,8 +1,10 @@
+// 原稿の 1 段落と文献の抜粋を、ブラウザの LLM（Monica など）に貼り付ける md としてコピーする。ここでは判定を作らない。
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage } from "./api.js";
-import { manuscriptMarkdown } from "../shared/manuscriptMarkdown.js";
-import { REVIEW_MODES, type LiteratureCollection, type Manuscript, type ManuscriptReviewResult, type ReviewMode, type ReviewScope } from "../shared/manuscript.js";
+import { estimateTokens } from "./copyContext.js";
+import { manuscriptPrompt } from "../shared/manuscriptPrompt.js";
+import { REVIEW_MODES, type LiteratureCollection, type Manuscript, type ManuscriptEvidence, type ReviewMode, type ReviewScope } from "../shared/manuscript.js";
 
 const MODE_LABEL: Record<ReviewMode, string> = {
   intro_fact_check: "Introduction fact check",
@@ -19,61 +21,36 @@ function EvidenceLinks({ ids }: { ids: string[] }) {
   ))}</>;
 }
 
-function ReviewResult({ result }: { result: ManuscriptReviewResult }) {
+function EvidenceView({ review }: { review: ManuscriptEvidence }) {
   return (
-    <section className="manuscript-result" aria-label="Review results">
-      {result.ledger.length > 0 && <h3>Claim ledger</h3>}
-      {result.ledger.map((row) => (
-        <article className="answer-card manuscript-claim" key={row.claim_id}>
-          <strong>{row.claim_id} · {row.location} · {row.kind.replaceAll("_", " ")} · {row.verdict.replaceAll("_", " ")}</strong>
-          <blockquote>{row.original_text}</blockquote>
-          {row.assertion !== row.original_text && <p><strong>Claim</strong> {row.assertion}</p>}
-          <p>{row.rationale}</p>
-          {row.cited_source_ids.length > 0 && <p>Citations {row.cited_source_ids.map((id) => `[${id}]`).join(" ")}</p>}
-          {row.evidence_ids.length > 0 && <p>Evidence <EvidenceLinks ids={row.evidence_ids} /></p>}
-          {row.internal_locators.length > 0 && <p>Study locations {row.internal_locators.join(", ")}</p>}
-          {row.candidate_evidence_ids.length > 0 && <p>Candidate evidence <EvidenceLinks ids={row.candidate_evidence_ids} /></p>}
-          {row.suggested_revision && <p><strong>Suggested revision</strong> {row.suggested_revision}</p>}
+    <section className="manuscript-result" aria-label="Evidence">
+      {review.notes.length > 0 && <ul>{review.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
+      {review.targets.map((target) => (
+        <article className="answer-card manuscript-claim" key={target.location}>
+          <strong>{target.location}</strong>
+          <blockquote>{target.text}</blockquote>
+          {review.mode !== "discussion_draft" && !target.citations.length && <p className="panel-note">No citation in this sentence.</p>}
+          {target.source_checks.map((check) => (
+            <div key={check.source_id}>
+              [{check.source_id}] {check.title ?? review.references[check.source_id]} · {check.status.replaceAll("_", " ")}
+            </div>
+          ))}
+          {target.evidence_ids.length > 0 && <p>Passages <EvidenceLinks ids={target.evidence_ids} /></p>}
         </article>
       ))}
-      {result.draft && (
-        <div className="answer-card">
-          <h3>Discussion draft</h3>
-          <div className="manuscript-text">{result.draft}</div>
-          {result.support_map.length > 0 && <h4>Support map</h4>}
-          <ul>
-            {result.support_map.map((row, i) => (
-              <li key={i}>{row.text} <EvidenceLinks ids={row.evidence_ids} /> {row.internal_locators.join(", ")}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {result.unresolved.length > 0 && (
-        <div>
-          <h3>Unresolved items</h3>
-          <ul>{[...new Set(result.unresolved)].map((item) => <li key={item}>{item}</li>)}</ul>
-        </div>
-      )}
-      {result.retrievals.length > 0 && <h3>Literature evidence</h3>}
-      {result.retrievals.map((retrieval) => (
-        <section className="answer-card manuscript-claim" key={retrieval.request_id}>
-          <h4>{retrieval.claim_id} · {retrieval.search_status.replaceAll("_", " ")}</h4>
-          {retrieval.source_checks.map((check) => (
-            <div key={check.source_id}>[{check.source_id}] {check.title} · {check.status.replaceAll("_", " ")}</div>
-          ))}
-          {retrieval.coverage_notes.map((note, i) => <p className="panel-note" key={i}>{note}</p>)}
-          {retrieval.evidence.map((record) => (
-            <details id={record.evidence_id} className="manuscript-evidence" key={record.evidence_id}>
-              <summary>{record.evidence_id} · {record.retrieval_origin.replaceAll("_", " ")} · {record.title ?? record.article_id}</summary>
-              <p className="panel-note">
-                {[record.authors.join(", "), record.year, record.doi_or_pmid, record.locator.section, record.locator.subsection,
-                  `chunk ${record.locator.chunk_id}`, record.evidence_type.replaceAll("_", " ")].filter(Boolean).join(" · ")}
-              </p>
-              <blockquote className="manuscript-text">{record.excerpt}</blockquote>
-              {record.limitations.map((note) => <p key={note} className="panel-note">{note}</p>)}
-            </details>
-          ))}
-        </section>
+      {review.evidence.length > 0 && <h3>Passages ({review.evidence.length})</h3>}
+      {review.evidence.map((record) => (
+        <details id={record.evidence_id} className="manuscript-evidence" key={record.evidence_id}>
+          <summary>
+            {record.evidence_id} · {record.retrieval_origin === "cited_source" ? `[${record.source_id}]` : "related"} · {record.title ?? record.article_id}
+          </summary>
+          <p className="panel-note">
+            {[record.authors.join(", "), record.year, record.doi_or_pmid, record.locator.section, record.locator.subsection,
+              `chunk ${record.locator.chunk_id}`, record.evidence_type.replaceAll("_", " ")].filter(Boolean).join(" · ")}
+          </p>
+          <blockquote className="manuscript-text">{record.excerpt}</blockquote>
+          {record.limitations.map((note) => <p key={note} className="panel-note">{note}</p>)}
+        </details>
       ))}
     </section>
   );
@@ -88,17 +65,39 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [savedFile, setSavedFile] = useState("");
-  const [result, setResult] = useState<ManuscriptReviewResult | null>(null);
+  const [only, setOnly] = useState("");
+  // 段落の場所ごとの抜粋と、コピーを終えた段落。別の段落に移っても残す。
+  const [results, setResults] = useState<Record<string, ManuscriptEvidence>>({});
+  const [copied, setCopied] = useState<Set<string>>(new Set());
   const target = mode === "intro_fact_check" ? "intro" : mode === "discussion_verify" ? "discussion" : "results";
   const paragraphs = manuscript?.sections[target] ?? [];
-  const selected = paragraphs.find((block) => block.location === location);
+  const current = location || (paragraphs[0]?.location ?? "");
+  const position = paragraphs.findIndex((block) => block.location === current);
+  const selected = paragraphs[position];
+  const next = paragraphs[position + 1];
+  const result = results[current];
+  const prompt = result ? manuscriptPrompt(result, only) : "";
+  const copyKey = `${current} ${only}`;
+
+  function reset() {
+    setResults({});
+    setCopied(new Set());
+    setOnly("");
+    setError("");
+    setSavedFile("");
+  }
+
+  function select(value: string) {
+    setLocation(value);
+    setOnly("");
+    setError("");
+    setSavedFile("");
+  }
 
   async function load(file: File | undefined) {
     setManuscript(null);
-    setResult(null);
     setLocation("");
-    setError("");
-    setSavedFile("");
+    reset();
     if (!file) return;
     setBusy("Reading Word document…");
     try {
@@ -110,19 +109,29 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
     }
   }
 
-  async function review(event: FormEvent) {
+  async function collect(event: FormEvent) {
     event.preventDefault();
     if (!manuscript || busy) return;
-    setBusy("Reviewing manuscript…");
+    setBusy("Finding passages…");
     setError("");
-    setResult(null);
     setSavedFile("");
     try {
-      setResult(await api.reviewManuscript(manuscript, mode, scope, location ? [location] : [], collection));
+      const answer = await api.manuscriptEvidence(manuscript, mode, scope, current, collection);
+      setResults((previous) => ({ ...previous, [current]: answer }));
     } catch (error) {
       setError(errorMessage(error));
     } finally {
       setBusy("");
+    }
+  }
+
+  async function copy() {
+    setError("");
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopied((previous) => new Set(previous).add(copyKey));
+    } catch (error) {
+      setError(`Clipboard copy failed: ${errorMessage(error)}`);
     }
   }
 
@@ -131,7 +140,7 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
     setBusy("Saving Markdown…");
     setError("");
     try {
-      setSavedFile((await api.saveManuscriptReview(manuscriptMarkdown(result))).file);
+      setSavedFile((await api.saveManuscriptReview(prompt, current)).file);
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -142,7 +151,7 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
   return (
     <section className="main-panel manuscript-panel">
       <div className="panel-head"><h2>Manuscript review</h2></div>
-      <form onSubmit={review}>
+      <form onSubmit={collect}>
         <label className="field">
           Word manuscript
           <input type="file" accept=".docx" disabled={Boolean(busy)} onChange={(event) => void load(event.target.files?.[0])} />
@@ -156,8 +165,7 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
                 <select value={mode} disabled={Boolean(busy)} onChange={(event) => {
                   setMode(event.target.value as ReviewMode);
                   setLocation("");
-                  setResult(null);
-                  setSavedFile("");
+                  reset();
                 }}>
                   {REVIEW_MODES.map((item) => <option value={item} key={item}>{MODE_LABEL[item]}</option>)}
                 </select>
@@ -167,8 +175,7 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
                 <select value={mode === "discussion_draft" ? "cited_and_related" : scope}
                   disabled={Boolean(busy) || mode === "discussion_draft"} onChange={(event) => {
                     setScope(event.target.value as ReviewScope);
-                    setResult(null);
-                    setSavedFile("");
+                    reset();
                   }}>
                   <option value="cited_only">Intended citations only</option>
                   <option value="cited_and_related">Include related local literature</option>
@@ -179,8 +186,7 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
                   Literature collection
                   <select value={collection} disabled={Boolean(busy)} onChange={(event) => {
                     setCollection(event.target.value as LiteratureCollection);
-                    setResult(null);
-                    setSavedFile("");
+                    reset();
                   }}>
                     <option value="current">Current library</option>
                     <option value="rxfp1">RXFP1 folder</option>
@@ -188,26 +194,23 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
                 </label>
               )}
               <label className="field">
-                Word paragraphs
-                <select value={location} disabled={Boolean(busy) || !paragraphs.length} onChange={(event) => {
-                  setLocation(event.target.value);
-                  setResult(null);
-                  setSavedFile("");
-                }}>
-                  <option value="">{paragraphs.length ? `Entire section (${paragraphs.length})` : "No section text detected"}</option>
-                  {paragraphs.map(({ location, text }) => <option value={location} key={location}>{location} · {text.slice(0, 75)}</option>)}
+                Word paragraph
+                <select value={current} disabled={Boolean(busy) || !paragraphs.length} onChange={(event) => select(event.target.value)}>
+                  {!paragraphs.length && <option value="">No section text detected</option>}
+                  {paragraphs.map(({ location, text }) => (
+                    <option value={location} key={location}>{[...copied].some((key) => key.startsWith(`${location} `)) ? "✓ " : ""}{location} · {text.slice(0, 75)}</option>
+                  ))}
                 </select>
               </label>
             </div>
             {selected && <blockquote>{selected.text}</blockquote>}
             <p className="panel-note">
-              {Object.keys(manuscript.references).length} numbered references. Review sends selected manuscript text
-              {mode !== "intro_fact_check" ? ", study materials," : ""} and local evidence passages to the configured Claude API.
+              {Object.keys(manuscript.references).length} numbered references. Passages are found on this computer, without the Claude API.
               {collection !== "current" && (scope === "cited_and_related" || mode === "discussion_draft")
                 && " RXFP1 related search sends focused search terms to the configured OpenAI embeddings API."}
             </p>
-            <button className="primary" disabled={Boolean(busy) || (!paragraphs.length && mode !== "discussion_draft")}>
-              Run review
+            <button className="primary" disabled={Boolean(busy) || !paragraphs.length}>
+              Find passages{current && ` for ${current}`}
             </button>
           </>
         )}
@@ -216,9 +219,28 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
       {error && <div className="error" role="alert">{error}</div>}
       {result && (
         <>
-          <ReviewResult result={result} />
-          <button className="ghost" onClick={() => void save()} disabled={Boolean(busy)}>Save Markdown</button>
+          <div className="copy-bar">
+            <div className="copy-bar-info">
+              <strong>Prompt for a browser LLM</strong>
+              <span className="panel-note">{prompt.length.toLocaleString()} characters · ~{estimateTokens(prompt).toLocaleString()} tok</span>
+              {copied.has(copyKey) && <span className="pill ok">Copied {only || current}</span>}
+            </div>
+            <div className="copy-bar-actions">
+              {result.targets.length > 1 && (
+                <select aria-label="Sentences to include" value={only} onChange={(event) => { setOnly(event.target.value); setSavedFile(""); }}>
+                  <option value="">All {result.targets.length} sentences</option>
+                  {result.targets.map((target) => <option value={target.location} key={target.location}>{target.location} only</option>)}
+                </select>
+              )}
+              <button className="primary" onClick={() => void copy()} title="Paste it into Monica / ChatGPT / Claude / Gemini. Choose one sentence if the text box is too small.">
+                Copy prompt
+              </button>
+              <button className="primary secondary" onClick={() => void save()} disabled={Boolean(busy)}>Save Markdown</button>
+              {next && <button className="link-btn" onClick={() => select(next.location)} disabled={Boolean(busy)}>Next paragraph ({next.location})</button>}
+            </div>
+          </div>
           {savedFile && <div className="saved-note" role="status">Saved to {savedFile}</div>}
+          <EvidenceView review={result} />
         </>
       )}
     </section>

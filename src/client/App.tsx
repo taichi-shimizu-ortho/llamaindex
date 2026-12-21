@@ -243,11 +243,6 @@ export function App() {
           >
             {theme === "dark" ? "Light" : "Dark"}
           </button>
-          {screen === "manuscript" && status?.llmModel && (
-            <span className="badge badge-model" title={`Manuscript review model: ${status.llmModel}`}>
-              {status.llmLabel}
-            </span>
-          )}
           {status?.embedLabel && (
             <span className="badge badge-model" title={`Embedding model: ${status.embedModel} (${status.embedProvider})`}>
               {status.embedLabel}

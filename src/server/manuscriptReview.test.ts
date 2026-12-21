@@ -11,86 +11,78 @@ process.env.ARTICLE_JSON_DATA_HOME = path.join(testDirectory, "article-json");
 process.env.MANUSCRIPT_LITERATURE_FILE = "";
 after(() => fs.rmSync(testDirectory, { recursive: true, force: true }));
 
-const { parseReviewRequest, runManuscriptReview } = await import("./manuscriptReview.js");
+const { PATHS } = await import("./config.js");
+const { collectManuscriptEvidence, parseReviewRequest } = await import("./manuscriptReview.js");
 const { retrieveLiterature } = await import("./literatureEvidence.js");
+const { manuscriptPrompt } = await import("../shared/manuscriptPrompt.js");
 
-const original = "The sample claim uses the intended citation [4].";
+const passage = "Implant wear was observed in 4 of 20 hips after example surgery.";
+fs.mkdirSync(PATHS.articleOutputDir, { recursive: true });
+fs.writeFileSync(path.join(PATHS.articleOutputDir, "Doe2020.json"), JSON.stringify({
+  id: "Doe2020", title: "Example implant outcomes", authors: ["Jane Doe"], year: "2020", doi: "10.1234/example", createdAt: "",
+  sections: [{ title: "Results", type: "results", paragraphs: [passage], subsections: [] }],
+}));
+
+const block = (location: string, ...sentences: [string, string[]][]) => ({
+  location, text: sentences.map(([text]) => text).join(" "), sentences: sentences.map(([text, citations]) => ({ text, citations })),
+});
 const manuscript = {
-  title: "Fixture",
-  sections: { intro: [{ location: "P1", text: original, sentences: [{ text: original, citations: ["4"] }] }] },
-  references: {},
-  notes: [],
+  title: "Fixture", notes: ["A warning."],
+  references: { 1: "Doe J. Example implant outcomes. J Test. 2020;1:1-2. doi:10.1234/example", 2: "Roe R. Missing work. J Test. 2021;1:1-2.", 3: "Unused." },
+  sections: {
+    intro: [
+      block("P1", ["Implant wear occurs after example surgery (1, 2).", ["1", "2"]], ["Implant wear matters (1).", ["1"]], ["We tested this.", []]),
+      block("P2", ["Other.", []]),
+    ],
+    results: [block("P3", ["Implant wear occurred in 5 hips.", []])],
+    discussion: [block("P4", ["Implant wear was common (1).", ["1"]])],
+  },
 };
+const collect = (mode: string, location: string, scope = "cited_only") =>
+  collectManuscriptEvidence(parseReviewRequest({ manuscript, mode, scope, location }));
 
-test("anchors source text and excludes invented citations and locators from a verdict", async () => {
-  const request = parseReviewRequest({ manuscript, mode: "intro_fact_check", scope: "cited_only" });
-  const result = await runManuscriptReview(request, async (_system, input) => {
-    const planning = Boolean(JSON.parse(input).sentences);
-    return {
-      model: "fixture",
-      text: JSON.stringify(planning ? {
-        claims: [{
-          location: "P1.S1", assertion: "A restatement", cited_source_ids: ["[4]", "99"],
-          kind: "external", scope: "", query: "sample claim",
-        }],
-        excluded_locations: ["P999.S1"],
-      } : {
-        ledger: [{
-          claim_id: "C1", verdict: "supported", rationale: "Invalid evidence references.",
-          evidence_ids: ["E9999"], internal_locators: ["P9"], suggested_revision: null, candidate_evidence_ids: [],
-        }],
-        unresolved: [],
-      }),
-    };
-  });
-
-  const [claim] = result.ledger;
-  assert.equal(claim.original_text, original);
-  assert.equal(claim.assertion, "A restatement");
-  assert.equal(claim.verdict, "not_verifiable");
-  assert.deepEqual(claim.cited_source_ids, ["4"]);
-  assert.deepEqual(claim.evidence_ids, []);
-  assert.deepEqual(claim.internal_locators, []);
-  assert.equal(result.retrievals[0].source_checks[0].status, "unmapped");
+test("collects the passages of the cited works for each sentence, without calling a model", async () => {
+  const review = await collect("intro_fact_check", "P1");
+  assert.deepEqual(review.targets.map((target) => [target.location, target.search_status, target.evidence_ids]), [
+    ["P1.S1", "evidence_returned", ["E1"]], ["P1.S2", "evidence_returned", ["E1"]], ["P1.S3", "not_searched", []],
+  ]);
+  assert.deepEqual(review.targets[0].source_checks.map((check) => check.status), ["resolved", "not_indexed"]);
+  assert.deepEqual(review.evidence.map((record) => [record.evidence_id, record.source_id, record.excerpt]), [["E1", "1", passage]]);
+  assert.deepEqual(Object.keys(review.references), ["1", "2"]);
+  assert.deepEqual(review.study, []);
+  assert.ok(review.notes.includes("A warning."));
 });
 
-test("returns a discussion outline when there is no Results section", async () => {
-  const request = parseReviewRequest({ manuscript, mode: "discussion_draft", scope: "cited_and_related" });
-  const result = await runManuscriptReview(request, async () => {
-    throw new Error("Unexpected model call");
-  });
-  assert.match(result.draft ?? "", /Discussion outline/);
-  assert.deepEqual(result.support_map, []);
+test("writes a prompt whose labels match the passages on screen", async () => {
+  const review = await collect("intro_fact_check", "P1");
+  const prompt = manuscriptPrompt(review);
+  assert.ok(prompt.includes("[P1.S1] Implant wear occurs after example surgery (1, 2).\n- 引用: [1] [2]\n- 引用文献の抜粋: E1"));
+  assert.ok(prompt.includes("[P1.S3] We tested this.\n- 引用: なし"));
+  assert.ok(prompt.includes("- [2] Roe R. Missing work. J Test. 2021;1:1-2.（手元のライブラリにない）"));
+  assert.ok(prompt.includes(`[E1] 引用文献 [1] | Results\n${passage}`));
+  assert.equal(prompt.split(passage).length, 2);
+  assert.ok(!prompt.includes("## 研究データ（"));
+
+  const single = manuscriptPrompt(review, "P1.S3");
+  assert.ok(single.includes("段落 P1 の全文"));
+  assert.ok(single.includes("[P1.S3]") && !single.includes("[P1.S1]"));
+  assert.ok(!single.includes(passage));
 });
 
-const refs = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [String(i + 1), `Reference ${i + 1}`]));
+test("adds the study data for the Discussion and related passages for a draft", async () => {
+  const check = manuscriptPrompt(await collect("discussion_verify", "P4"));
+  assert.ok(check.includes("### results\n\n[P3] Implant wear occurred in 5 hips."));
+  const review = await collect("discussion_draft", "P3");
+  assert.deepEqual(review.evidence.map((record) => record.retrieval_origin), ["broader_search"]);
+  const draft = manuscriptPrompt(review);
+  assert.ok(draft.includes("### Results の段落\n\n[P3] Implant wear occurred in 5 hips.\n- 関連文献の抜粋: E1"));
+  assert.ok(draft.includes("[E1] 関連文献: Example implant outcomes, 2020 | Results"));
+});
 
-test("limits claims to the citations of their sentence and reports uncited claims as not searched", async () => {
-  const request = parseReviewRequest({
-    manuscript: {
-      title: "Fixture", references: refs(4), notes: [],
-      sections: { intro: [{
-        location: "P1", text: "The first claim is cited (2, 3). The second claim is not.",
-        sentences: [
-          { text: "The first claim is cited (2, 3).", citations: ["2", "3"] }, { text: "The second claim is not.", citations: [] },
-        ],
-      }] },
-    }, mode: "intro_fact_check", scope: "cited_only",
-  });
-  const claim = (location: string, cited: string[]) => ({
-    location, assertion: location, cited_source_ids: cited, kind: "external", scope: "", query: "claim",
-  });
-  const result = await runManuscriptReview(request, async (_system, input) => ({
-    model: "fixture",
-    text: JSON.stringify(JSON.parse(input).sentences
-      ? { claims: [claim("P1.S1", ["(2)", "3", "4"]), claim("P1.S2", [])], excluded_locations: [] }
-      : { ledger: ["C1", "C2"].map((claim_id) => ({
-        claim_id, verdict: "not_verifiable", rationale: "None.", evidence_ids: [], internal_locators: [], candidate_evidence_ids: [],
-      })), unresolved: [] }),
-  }));
-  assert.deepEqual(result.ledger.map((row) => row.cited_source_ids), [["2", "3"], []]);
-  assert.deepEqual(result.retrievals.map((row) => row.search_status), ["no_relevant_evidence", "not_searched"]);
-  assert.deepEqual(result.unresolved.filter((item) => item.startsWith("C2")), ["C2: no citation mapped to this claim."]);
+test("accepts one Word paragraph of the section for the mode", () => {
+  const parse = (location?: string) => parseReviewRequest({ manuscript, mode: "intro_fact_check", scope: "cited_only", location }).location;
+  assert.equal(parse("P2"), "P2");
+  for (const location of [undefined, "", "P3", "P99"]) assert.throws(() => parse(location), /Choose one Word paragraph/);
 });
 
 test("matches online-first years and omitted subtitles without guessing", () => {

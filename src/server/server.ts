@@ -9,14 +9,13 @@ import { classifyArticle, classifyUncheckedArticles } from "./articleClassifier.
 import { extractCorpusPassages, prepareCorpus, type CorpusQueryResult } from "./corpusRag.js";
 import { runQuickAnswer, transcribeJapanese, type QuickEvent } from "./quickAnswer.js";
 import { assignDocument, createFolder, deleteFolder, moveFolder, readLibrary, renameFolder, syncZotero, zoteroStatus } from "./library.js";
-import { MODELS, PATHS } from "./config.js";
+import { PATHS } from "./config.js";
 import { sessionMarkdown } from "./sessionMarkdown.js";
 import { activeEmbeddingInfo } from "./embeddingStore.js";
 import { CANONICAL_FIGURE_ROUTE, canonicalFiguresDir } from "./canonicalStore.js";
-import { modelLabel } from "../shared/modelLabel.js";
 import { listRxfp1Articles } from "./rxfp1Corpus.js";
 import { readManuscript } from "./manuscriptDocx.js";
-import { parseReviewRequest, ReviewInputError, runManuscriptReview } from "./manuscriptReview.js";
+import { collectManuscriptEvidence, parseReviewRequest, ReviewInputError } from "./manuscriptReview.js";
 
 const app = express();
 app.use((req, res, next) => {
@@ -50,8 +49,6 @@ app.get("/api/status", (_req, res) => {
       process.env.OPENAI_API_KEY ? "" : "OPENAI_API_KEY",
       process.env.ANTHROPIC_API_KEY ? "" : "ANTHROPIC_API_KEY",
     ].filter(Boolean),
-    llmModel: MODELS.llm,
-    llmLabel: modelLabel(MODELS.llm),
     embedProvider: embed.provider,
     embedModel: embed.model,
     embedLabel: embed.label,
@@ -288,9 +285,9 @@ app.post("/api/manuscript/read", express.raw({ type: "application/octet-stream",
   }
 });
 
-app.post("/api/manuscript/review", async (req, res) => {
+app.post("/api/manuscript/evidence", async (req, res) => {
   try {
-    res.json(await runManuscriptReview(parseReviewRequest(req.body)));
+    res.json(await collectManuscriptEvidence(parseReviewRequest(req.body)));
   } catch (error) {
     res.status(error instanceof ReviewInputError ? 400 : 502).json({ error: errorText(error) });
   }
@@ -299,12 +296,13 @@ app.post("/api/manuscript/review", async (req, res) => {
 app.post("/api/manuscript/save", (req, res) => {
   const markdown = req.body?.markdown;
   if (typeof markdown !== "string" || !markdown.trim() || markdown.length > 4_000_000) {
-    return res.status(400).json({ error: "No valid Markdown report to save." });
+    return res.status(400).json({ error: "No valid Markdown to save." });
   }
   try {
     fs.mkdirSync(PATHS.manuscriptReviewDir, { recursive: true });
     const date = new Date().toISOString().slice(0, 10);
-    const file = path.join(PATHS.manuscriptReviewDir, `${date}_manuscript_review_${randomUUID()}.md`);
+    const part = /^P\d+$/.test(req.body?.location) ? `${req.body.location}_` : "";
+    const file = path.join(PATHS.manuscriptReviewDir, `${date}_manuscript_review_${part}${randomUUID()}.md`);
     fs.writeFileSync(file, markdown, { encoding: "utf8", flag: "wx" });
     res.json({ file });
   } catch (error) {
@@ -456,7 +454,6 @@ app.listen(PORT, () => {
   const embed = activeEmbeddingInfo();
   console.log(`[server] http://localhost:${PORT}`);
   const missing = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"].filter((key) => !process.env[key]);
-  console.log(`[server] manuscript review model: ${modelLabel(MODELS.llm)} (${MODELS.llm})`);
   console.log(`[server] embed model: ${embed.label} (${embed.model}, cache: ${embed.namespace})`);
   console.log(`[server] api ready: ${missing.length ? `missing ${missing.join(", ")}` : "with OPENAI_API_KEY and ANTHROPIC_API_KEY"}`);
   // 分類前に取り込んだ論文を、起動のたびに裏で分類しておく（済んだものは飛ばす）。
