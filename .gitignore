@@ -44,3 +44,6 @@ embeddings_cache/
 /msc-oxt-inventory.json
 *.mhtml
 *.mht
+
+# Local git worktrees created under .claude/worktrees/
+.claude/worktrees/
