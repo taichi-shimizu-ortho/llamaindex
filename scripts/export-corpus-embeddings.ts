@@ -17,9 +17,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { listArticleSets, loadArticleSet } from "../src/server/articleHarvester.js";
-import { MODELS, PATHS } from "../src/server/config.js";
+import { PATHS } from "../src/server/config.js";
 import { paragraphsOf } from "../src/server/corpusRag.js";
-import { cachedEmbeddings } from "../src/server/embeddingStore.js";
+import { activeEmbeddingInfo, cachedCorpusEmbeddings } from "../src/server/embeddingStore.js";
 import { descendantIds, readLibrary } from "../src/server/library.js";
 
 const USAGE =
@@ -83,6 +83,7 @@ function main() {
     path.join(PATHS.outputDir, "exports", `${slug(options.folder || "selection")}_corpus_embeddings${options.vectors ? "" : "_text"}.jsonl`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
 
+  const embedInfo = activeEmbeddingInfo();
   const lines: string[] = [];
   const skipped: string[] = [];
   let dimension = 0;
@@ -99,7 +100,7 @@ function main() {
       skipped.push(`${id}: no main text`);
       continue;
     }
-    const vectors = options.vectors ? cachedEmbeddings("corpus", id, paragraphs.map((p) => p.text)) : null;
+    const vectors = options.vectors ? cachedCorpusEmbeddings(id, set.title, paragraphs.map((p) => p.text)) : null;
     if (options.vectors && !vectors) {
       skipped.push(`${id}: no saved embeddings for its current text (open it in the RAG screen to rebuild)`);
       continue;
@@ -126,7 +127,7 @@ function main() {
             paragraph_index: p.paragraphIndex,
             total_paragraphs: p.totalParagraphs,
             source: set.canonicalId ? `canonical:${set.canonicalId}` : `article_sets:${set.extractionSource ?? ""}`,
-            ...(vectors ? { embedding_model: MODELS.embed } : {}),
+            ...(vectors ? { embedding_model: embedInfo.model } : {}),
           },
         }),
       );
@@ -136,7 +137,7 @@ function main() {
   fs.writeFileSync(out, lines.length ? lines.join("\n") + "\n" : "", "utf-8");
   const exported = ids.length - skipped.length;
   console.log(`Wrote ${lines.length} paragraphs from ${exported}/${ids.length} papers to ${out}`);
-  if (options.vectors) console.log(`Embedding model: ${MODELS.embed} (${dimension} dimensions)`);
+  if (options.vectors) console.log(`Embedding model: ${embedInfo.model} (${dimension} dimensions)`);
   for (const reason of skipped) console.log(`  skipped ${reason}`);
   if (skipped.length) process.exitCode = 1;
 }

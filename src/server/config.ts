@@ -69,13 +69,28 @@ export const PATHS = {
   embeddingCacheDir: path.join(BASE, "embeddings_cache"),
 };
 
+export type EmbedProvider = "embeddinggemma" | "openai";
+
 export const MODELS = {
-  // 回答生成は Claude（ANTHROPIC_API_KEY）。埋め込みと翻訳は OpenAI（OPENAI_API_KEY）。
+  // 回答生成は Claude（ANTHROPIC_API_KEY）。翻訳は OpenAI（OPENAI_API_KEY）。
+  // 埋め込みは EMBED_PROVIDER で切替可能（既定: embeddinggemma。openai に戻すときは .env に EMBED_PROVIDER=openai）。
   llm: "claude-sonnet-5-5",
   embed: "text-embedding-3-small",
+  embedBiomed: process.env.EMBEDDINGGEMMA_MODEL_NAME || "embeddinggemma-biomed-Q8_0",
   rxfp1Embed: "text-embedding-3-large",
   translate: "gpt-5.6-terra",
   // 音声の速答（quickAnswer.ts）。早さ優先で回答は Haiku、音声認識は OpenAI の文字起こし。
   quickLlm: process.env.QUICK_LLM_MODEL || "claude-haiku-5-5",
   transcribe: process.env.TRANSCRIBE_MODEL || "gpt-4o-transcribe",
 };
+
+export function resolveEmbedProvider(env: NodeJS.ProcessEnv = process.env): EmbedProvider {
+  const raw = (env.EMBED_PROVIDER ?? "").trim().toLowerCase();
+  if (raw === "openai") return "openai";
+  if (raw === "embeddinggemma" || raw === "gemma" || raw === "biomed") return "embeddinggemma";
+  return "embeddinggemma";
+}
+
+export function resolveEmbeddingGemmaUrl(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.EMBEDDINGGEMMA_URL || "http://127.0.0.1:18089/v1/embeddings").trim();
+}

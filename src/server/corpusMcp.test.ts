@@ -60,6 +60,7 @@ test("MCP only reads passages in the currently allowed folders", async (t) => {
     args: ["--import", "tsx", "src/server/corpusMcp.ts", "--folder", "selected", "--method", "hybrid"],
     env: {
       OBSIDIAN_DIR: root, ARTICLE_JSON_DATA_HOME: dataHome,
+      EMBED_PROVIDER: "openai",
       OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: `http://127.0.0.1:${address.port}/v1`,
     },
   });

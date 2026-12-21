@@ -248,6 +248,11 @@ export function App() {
               {status.llmLabel}
             </span>
           )}
+          {status?.embedLabel && (
+            <span className="badge badge-model" title={`Embedding model: ${status.embedModel} (${status.embedProvider})`}>
+              {status.embedLabel}
+            </span>
+          )}
           {status?.hasApiKey ? (
             <span className="badge badge-ok">API ready</span>
           ) : (
