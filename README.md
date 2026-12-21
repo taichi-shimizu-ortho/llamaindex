@@ -327,6 +327,15 @@ npm run migrate:library
 移行後は Documents 画面で手動フォルダ・Zotero 由来フォルダ・各文献の振り分けと「Also in …」が以前と同じか確かめ、
 50_article-json でも同じフォルダ構成が見えることを確かめる。
 
+### 原稿レビュー（Manuscript）の Word 読み込み
+
+1. `article-ingest/docx` の `readDocx` が、Word を論文と同じ形の構造化 JSON（`Article`）にする。**保存はしない**（書きかけの原稿をコーパス検索に混ぜないため）。
+2. `src/server/manuscriptDocx.ts` が、そこからレビューに使う節・段落・文ごとの引用番号を取り出す。
+
+見出し・抄録・引用形式（上付き / `[1]` / `(1)`）の判定は `article-ingest/src/tools/importDocx.py` にだけ置く。
+読み飛ばした段落、長すぎる抄録、欠けた節、文献リストに無い引用番号は警告になり、レビュー結果の Unresolved items に出る。
+抄録はレビューの対象に入れない。
+
 ### RXFP1フォルダと旧データの移行
 
 RXFP1の本文は `article_sets/` の論文別JSONで管理する。Documentsの **Ask RXFP1** と、

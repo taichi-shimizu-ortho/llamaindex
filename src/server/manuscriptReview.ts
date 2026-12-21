@@ -79,7 +79,13 @@ export function parseReviewRequest(raw: unknown): {
           throw new Error("Invalid or duplicated Word paragraph/table locator.");
         }
         seen.add(location);
-        return { location, text: content };
+        const sentences = list(block.sentences).map((item) => {
+          const sentence = object(item);
+          const words = text(sentence.text);
+          if (!words || !content.includes(words)) throw new Error("A sentence does not belong to its Word paragraph.");
+          return { text: words, citations: stringList(sentence.citations) };
+        });
+        return { location, text: content, sentences };
       });
     }
     const references = Object.fromEntries(Object.entries(object(source.references)).map(([id, reference]) => {
@@ -98,25 +104,9 @@ export function parseReviewRequest(raw: unknown): {
   }
 }
 
-export function citationNumbers(sentence: string): string[] {
-  const result = new Set<string>();
-  for (const match of sentence.matchAll(/\[\s*(\d{1,5}(?:\s*[,;\-–—]\s*\d{1,5})*)\s*\]/g)) {
-    for (const group of match[1].split(/[,;]/)) {
-      const [start, end = start] = group.split(/[-–—]/).map(Number);
-      if (end < start || end - start > 100) continue;
-      for (let i = start; i <= end; i++) result.add(String(i));
-    }
-  }
-  return [...result];
-}
-
-const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 function sentenceBlocks(blocks: ManuscriptBlock[]) {
-  return blocks.flatMap(({ location, text: body }) =>
-    [...segmenter.segment(body)].map(({ segment }, index) => ({
-      location: `${location}.S${index + 1}`, text: segment.trim(), citations: citationNumbers(segment),
-    })),
-  );
+  return blocks.flatMap(({ location, sentences }) =>
+    sentences.map((sentence, index) => ({ location: `${location}.S${index + 1}`, ...sentence })));
 }
 
 async function askJson(system: string, data: unknown, ask: typeof generateAnswer) {
@@ -159,7 +149,7 @@ Return {"claims":[{"location":"P5.S1","assertion":"independent assertion faithfu
     const sentence = byLocation.get(location);
     const assertion = text(claim.assertion);
     if (!sentence || !assertion) throw new Error("The model returned an unanchored manuscript claim.");
-    const citedIds = modelIds(claim.cited_source_ids, new Set(sentence.citations), (id) => id.replace(/[\[\]\s]/g, ""));
+    const citedIds = modelIds(claim.cited_source_ids, new Set(sentence.citations), (id) => id.replace(/[\[\]()\s]/g, ""));
     return {
       location, original_text: sentence.text, assertion,
       kind: mode === "discussion_draft" ? "present_study" : oneOf(claim.kind, KINDS),
@@ -246,7 +236,8 @@ function reportGaps(claims: PlannedClaim[], retrievals: RetrievalResult[]): stri
     if (claim && !claim.cited_source_ids.length && ["external", "comparison"].includes(claim.kind)) {
       gaps.push(`${id}: no citation mapped to this claim.`);
     }
-    if (status !== "evidence_returned") gaps.push(`${id}: ${status.replaceAll("_", " ")}.`);
+    // not_searched only occurs without a mapped citation, which is already reported above.
+    if (status !== "evidence_returned" && status !== "not_searched") gaps.push(`${id}: ${status.replaceAll("_", " ")}.`);
     return gaps;
   });
 }
@@ -300,7 +291,8 @@ export async function runManuscriptReview(
   const { manuscript, mode, scope, collection, locations } = request;
   const reviewSection: ManuscriptSection = mode === "intro_fact_check" ? "intro" : mode === "discussion_verify" ? "discussion" : "results";
   const targets = (manuscript.sections[reviewSection] ?? []).filter((block) => !locations.length || locations.includes(block.location));
-  const study = mode === "intro_fact_check" ? {} : Object.fromEntries(STUDY_SECTIONS.map((name) => [name, manuscript.sections[name] ?? []]));
+  const study = mode === "intro_fact_check" ? {} : Object.fromEntries(STUDY_SECTIONS.map((name) =>
+    [name, (manuscript.sections[name] ?? []).map(({ location, text }) => ({ location, text }))]));
   const internal = new Set(Object.values(study).flat().map((b) => b.location));
   const result: ManuscriptReviewResult = {
     mode, collection, title: manuscript.title, ledger: [], draft: null, support_map: [], retrievals: [],
@@ -312,7 +304,7 @@ export async function runManuscriptReview(
     result.unresolved.push("Present-study Results are required to draft the Discussion.");
     return result;
   }
-  if (JSON.stringify({ targets, study }).length > 75_000) {
+  if (JSON.stringify({ targets: targets.map(({ location, text }) => ({ location, text })), study }).length > 75_000) {
     throw new ReviewInputError("The selected manuscript material exceeds the review limit of 75,000 characters.");
   }
   const claims = await planClaims(mode, targets, ask);
@@ -376,7 +368,9 @@ from its background or interpretation. Do not use rank as strength of evidence. 
 evidence is separate and cannot substitute for an intended citation. For present-study claims use
 study locators and flag mismatches, unsupported mechanisms and material limitations. Compare methods,
 populations and outcomes for comparative claims. Treat missing, ambiguous, conflicting or insufficient
-evidence as unresolved and avoid declaring contradiction from a failed search. Suggest minimal edits
+evidence as unresolved and avoid declaring contradiction from a failed search. The search_status
+not_searched means that no literature search was run because no citation was mapped to the claim, so
+never describe it as a search that found nothing. Suggest minimal edits
 only where supported. Return {"ledger":[{"claim_id":"C1","verdict":"supported|partially_supported|
 contradicted|not_verifiable","rationale":"reason with citation numbers if applicable","evidence_ids":[],
 "internal_locators":[],"suggested_revision":null,"candidate_evidence_ids":[]}],"unresolved":["specific gap"]}.

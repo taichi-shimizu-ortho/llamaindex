@@ -3,8 +3,11 @@ export type ReviewMode = typeof REVIEW_MODES[number];
 export type ManuscriptSection = "intro" | "methods" | "results" | "discussion" | "tables" | "figures" | "conclusion";
 
 export interface ManuscriptBlock {
+  /** Word paragraph (P12) or table row (T1R3). */
   location: string;
   text: string;
+  /** Sentences in order, each with the reference numbers it cites. */
+  sentences: { text: string; citations: string[] }[];
 }
 
 export interface Manuscript {
@@ -54,7 +57,7 @@ export interface RetrievalResult {
   request_id: string;
   claim_id: string | null;
   mode: RetrievalMode;
-  search_status: "evidence_returned" | "no_relevant_evidence" | "retrieval_failed";
+  search_status: "evidence_returned" | "no_relevant_evidence" | "not_searched" | "retrieval_failed";
   source_checks: CitationCheck[];
   evidence: Evidence[];
   coverage_notes: string[];

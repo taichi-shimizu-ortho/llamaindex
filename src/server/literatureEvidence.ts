@@ -174,6 +174,17 @@ export function loadLiterature(collection: LiteratureCollection = "current") {
   return { sources, abstractSources: bestCopies(abstractSources), errors };
 }
 
+function nearYear(reference: string, year: string): boolean {
+  return (reference.match(/\b(?:19|20)\d{2}\b/g) ?? []).some((value) => Math.abs(Number(value) - Number(year)) === 1);
+}
+
+function citesAuthor(reference: string, source: Source): boolean {
+  // Names are stored as "Given Family", "Family, Given" or "Family GM", so compare any word of two letters or more.
+  const words = (value: string) => value.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "").match(/\p{L}{2,}/gu) ?? [];
+  const lead = new Set(words(reference.split(/[.?!]\s+/)[0]));
+  return words(source.authors[0] ?? "").some((word) => lead.has(word));
+}
+
 function resolveCitation(citation: Citation, sources: Source[]): { check: CitationCheck; source?: Source } {
   const reference = citation.reference;
   const identifier = reference || citation.source_id;
@@ -185,7 +196,8 @@ function resolveCitation(citation: Citation, sources: Source[]): { check: Citati
     if ((doi && source.doi && doi !== source.doi) || (pmid && source.pmid && pmid !== source.pmid)) return false;
     if ((doi && doi === source.doi) || (pmid && pmid === source.pmid)) return true;
     if (!reference) return !/^\d+$/.test(identifier) && source.id === identifier;
-    const key = titleKey(source.title ?? "");
+    const title = source.title ?? "";
+    const key = titleKey(title);
     if (!key) return false;
     if (explicitTitles.length) {
       if (explicitTitles.includes(key)) return true;
@@ -194,7 +206,15 @@ function resolveCitation(citation: Citation, sources: Source[]): { check: Citati
         && /\p{Ll}[1-9]$/u.test(source.title) && explicitTitles.includes(key.slice(0, -1));
     }
     // Require a full title and year in unstructured bibliographies to avoid author-year guesses.
-    return key.length >= 24 && Boolean(source.year) && reference.includes(source.year) && bare.includes(key);
+    // Online-first and issue years can differ by one, which also needs a cited author to match.
+    if (!source.year || !(reference.includes(source.year) || (nearYear(reference, source.year) && citesAuthor(reference, source)))) {
+      return false;
+    }
+    if (key.length >= 24 && bare.includes(key)) return true;
+    // A bibliography can omit the subtitle. A reference that gives another subtitle must not match.
+    const main = titleKey(title.split(/:\s/)[0]);
+    return main !== key && main.length >= 24 && citesAuthor(reference, source)
+      && reference.split(/[.?!]\s+/).some((part) => titleKey(part) === main);
   });
   const identified = bestCopies(matches);
   // If DOI or PMID is missing from one catalogue, an exact title and compatible year can
@@ -304,10 +324,13 @@ export function retrieveLiterature(
     coverage.push(`Related search covered ${broader.length} locally indexed works with body text.`);
     for (const hit of rank(query, broader, 6, 2, semantic)) evidence.push(evidenceRecord(request, hit, "broader_search", hit.source.id));
   }
+  // Checking only the intended citations searches nothing when the claim has none.
+  const searched = request.mode !== "verify_cited_sources" || request.cited_source_ids.length > 0;
   const hasCatalogue = corpus.sources.length > 0 || corpus.abstractSources.length > 0;
   return {
     request_id: request.request_id, claim_id: request.claim_id, mode: request.mode,
-    search_status: evidence.length ? "evidence_returned"
+    search_status: !searched ? "not_searched"
+      : evidence.length ? "evidence_returned"
       : !hasCatalogue && corpus.errors.length ? "retrieval_failed" : "no_relevant_evidence",
     source_checks: sourceChecks, evidence, coverage_notes: coverage,
   };

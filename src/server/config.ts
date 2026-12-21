@@ -75,7 +75,6 @@ export const PATHS = {
   rxfp1MarkdownDir: process.env.RXFP1_MD_SOURCE_DIR || path.join(OBSIDIAN, "10_article", "RXFP1"),
   rxfp1StorageTs: process.env.RXFP1_STORAGE_ALL_DIR || path.join(BASE, "storage_all_ts"),
   rxfp1StoragePython: process.env.RXFP1_PYTHON_STORAGE_DIR || path.join(BASE, "storage_all"),
-  manuscriptReader: path.join(ROOT, "scripts", "read-manuscript.py"),
   manuscriptPython: process.env.MANUSCRIPT_PYTHON || (process.platform === "win32"
     ? path.join(ROOT, ".venv", "Scripts", "python.exe") : path.join(ROOT, ".venv", "bin", "python")),
   referenceOutputDir: path.join(BASE, "reference_sets"),
