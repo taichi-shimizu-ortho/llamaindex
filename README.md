@@ -234,8 +234,10 @@ Documents で選んだフォルダ（または手動で選んだ論文）の本�
 - **Top-K / Per paper**: 回答に渡す段落数と、1論文から取る上限（0 = 上限なし）。1本の論文が上位を独占しないよう既定は 3。
 - **回答**: Claude は根拠段落を `[S3]` / `[S2, S7]` で引用する。画面では論文ラベルのチップになり、ホバーで節・段落、クリックで該当段落へ飛ぶ。
   論文間で結果が違うときは論文ラベルを添えて比べ、総説に拠る記述はそう断るよう指示している。
-- **埋め込み**: 論文ごとにディスクキャッシュする（`embeddings_cache/corpus/<id>.json`）。組み合わせを変えても再埋め込みしない。
-  RAG 画面を開いた時点で未作成の分だけ作る。論文JSONを取り込み直すと（更新日時が変われば）作り直す。
+- **埋め込みと検索**: 既定はローカルの **EmbeddingGemma for Biomedicine**（`embeddinggemma-biomed-Q8_0`, 768次元）＋ Okapi BM25 の RRF ハイブリッド検索。
+  論文ごとにディスクキャッシュする（`embeddings_cache/corpus-embeddinggemma-biomed/<id>.json`、OpenAI 時は `embeddings_cache/corpus/<id>.json` に分離）。
+  組み合わせを変えても再埋め込みせず、新規追加・更新された論文だけ差分作成する（RAG 画面を開いた時点の自動作成に加え、`npm run embed:gemma -- --folder "<フォルダ>"` / `--all` で事前追加も可能）。
+  `npm run dev` は既定でローカルの `llama-server`（`npm run embed:server`）も自動起動する。OpenAI（`text-embedding-3-small`）へ戻すときは `.env` に `EMBED_PROVIDER=openai` を設定するだけ。
 - 毎回の質問と回答・根拠段落は、文献セット（フォルダ）ごとの `<Obsidian>/50_coding/llamaindex/<文献セット名>_corpus_rag.md`（例: `MSC-OXT_corpus_rag.md`）に追記する。
 - 対象論文一覧の論文ラベルを押すとその論文の Preview を、根拠段落の `Open in paper →` を押すと Preview の該当段落（図なら該当の図）を開く。
 
@@ -381,7 +383,7 @@ http://localhost:5174
 - 取り込みスクリプト（`ingest*`, `import:structured`）は API を使わないので `op` を通しません。
 
 - 回答の生成は Claude Sonnet 5.5（`claude-sonnet-5-5`、`ANTHROPIC_API_KEY`）。安全上の理由で断られたときは、サーバ側で代替モデルに回します（`fallbacks: "default"`）。
-- 埋め込み（`text-embedding-3-small`）と JA→EN 翻訳は OpenAI（`OPENAI_API_KEY`）。
+- 本文の埋め込みは、既定ではローカルの EmbeddingGemma for Biomedicine（鍵は不要）。`EMBED_PROVIDER=openai` のときだけ OpenAI の `text-embedding-3-small` を使う。JA→EN 翻訳は OpenAI（`OPENAI_API_KEY`）。
 - 使っているモデルは画面右上に表示し、回答ごとのモデルは回答欄と保存する md に残します。
 
 ## アーカイブ

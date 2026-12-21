@@ -4,8 +4,8 @@
 // 索引に入れるのは本文・図の legend・表だけ。abstract と参照文献は入れない。
 // 埋め込みは論文ごとにディスクキャッシュするので、論文の組み合わせを変えても再埋め込みしない。
 import fs from "node:fs";
-import { MODELS } from "./config.js";
-import { cachedEmbeddings, cosineSimilarity, embedModel, getEmbeddings } from "./embeddingStore.js";
+import { MODELS, resolveEmbedProvider, type EmbedProvider } from "./config.js";
+import { cachedCorpusEmbeddings, cosineSimilarity, embedCorpusQuery, getCorpusEmbeddings } from "./embeddingStore.js";
 import { generateAnswer, hasJapanese, translateToEnglish } from "./llm.js";
 import { articleSetSourcePath, loadArticleSet, resolveArticleId, type ArticleSet } from "./articleHarvester.js";
 import { MAIN_ARTICLE_TYPE_LABEL, type MainArticleType } from "../shared/articleType.js";
@@ -180,18 +180,19 @@ export function paragraphsOf(set: ArticleSet, rxfp1 = false): Paragraph[] {
 
 const cache = new Map<string, Promise<PaperIndex>>();
 
-async function buildPaperIndex(id: string, mtimeMs: number): Promise<PaperIndex> {
+async function buildPaperIndex(id: string, mtimeMs: number, provider: EmbedProvider): Promise<PaperIndex> {
   const set = loadArticleSet(id);
   const paragraphs = paragraphsOf(set);
   if (!paragraphs.length) throw new Error("No main text to search (abstracts are not indexed)");
-  const embeddings = await getEmbeddings("corpus", id, paragraphs.map((p) => p.text));
+  const embeddings = await getCorpusEmbeddings(id, set.title, paragraphs.map((p) => p.text), provider);
   return { set, mtimeMs, paragraphs, embeddings };
 }
 
 // キャッシュ済みの埋め込みだけを読む（API を呼ばない）。未キャッシュ論文も embeddings: [] で本文検索に載せる。
-async function paperIndexCachedOnly(id: string): Promise<PaperIndex> {
+async function paperIndexCachedOnly(id: string, provider: EmbedProvider): Promise<PaperIndex> {
   const mtimeMs = fs.statSync(articleSetSourcePath(id)).mtimeMs;
-  const cached = cache.get(id);
+  const key = `${provider}:${id}`;
+  const cached = cache.get(key);
   if (cached) {
     const index = await cached.catch(() => null);
     if (index && index.mtimeMs === mtimeMs) return index;
@@ -199,21 +200,22 @@ async function paperIndexCachedOnly(id: string): Promise<PaperIndex> {
   const set = loadArticleSet(id);
   const paragraphs = paragraphsOf(set);
   if (!paragraphs.length) throw new Error("No main text to search (abstracts are not indexed)");
-  const embeddings = cachedEmbeddings("corpus", id, paragraphs.map((p) => p.text)) ?? [];
+  const embeddings = cachedCorpusEmbeddings(id, set.title, paragraphs.map((p) => p.text), provider) ?? [];
   return { set, mtimeMs, paragraphs, embeddings };
 }
 
 // 論文JSONが再取り込みで更新されたら（mtime が変われば）作り直す。
-async function paperIndex(id: string): Promise<PaperIndex> {
+async function paperIndex(id: string, provider: EmbedProvider): Promise<PaperIndex> {
   const mtimeMs = fs.statSync(articleSetSourcePath(id)).mtimeMs;
-  const cached = cache.get(id);
+  const key = `${provider}:${id}`;
+  const cached = cache.get(key);
   if (cached) {
     const index = await cached.catch(() => null);
     if (index && index.mtimeMs === mtimeMs) return index;
   }
-  const next = buildPaperIndex(id, mtimeMs);
-  cache.set(id, next);
-  next.catch(() => cache.delete(id));
+  const next = buildPaperIndex(id, mtimeMs, provider);
+  cache.set(key, next);
+  next.catch(() => cache.delete(key));
   return next;
 }
 
@@ -269,18 +271,21 @@ function uniqueIds(ids: unknown): string[] {
 async function loadCorpus(articleIds: unknown, options: { cachedOnly?: boolean } = {}): Promise<LoadedCorpus> {
   const ids = [...new Set(uniqueIds(articleIds).map(resolveArticleId))];
   if (!ids.length) throw new Error("Select at least one paper");
+  const provider = resolveEmbedProvider();
   const rxIds = rxfp1DocumentIds();
   const rxCorpus = ids.every((id) => rxIds.has(id)) ? loadRxfp1Corpus() : undefined;
   const rxfp1 = rxCorpus ? await loadRxfp1Index(rxCorpus) : undefined;
   async function indexPaper(id: string): Promise<PaperIndex> {
-    if (!rxCorpus) return options.cachedOnly ? paperIndexCachedOnly(id) : paperIndex(id);
+    if (!rxCorpus) return options.cachedOnly ? paperIndexCachedOnly(id, provider) : paperIndex(id, provider);
     const set = rxCorpus.articles.get(id);
     if (!set) throw new Error("RXFP1 paper not found.");
     const paragraphs = paragraphsOf(set, true);
     if (!paragraphs.length) throw new Error("No main text to search (abstracts are not indexed)");
     return { set, paragraphs, mtimeMs: 0, embeddings: [] };
   }
-  const settled = await mapLimit(ids, 4, (id) =>
+  // ローカル llama-server (-np 1) への過負荷を避けるため、EmbeddingGemma 時は論文単位で直列に処理する（論文内はバッチ送信）。
+  const concurrency = provider === "embeddinggemma" && !options.cachedOnly ? 1 : 4;
+  const settled = await mapLimit(ids, concurrency, (id) =>
     indexPaper(id).then(
       (index) => ({ id, index, error: "" }),
       (e) => ({ id, index: null, error: String(e?.message ?? e) }),
@@ -469,7 +474,11 @@ export async function runCorpusQuery(
   articleIds: unknown,
   originalQuery: string,
   opts: CorpusQueryOptions = {},
-  services = { synthesize, rxfp1QueryVectors },
+  services: {
+    synthesize?: typeof synthesize;
+    rxfp1QueryVectors?: typeof rxfp1QueryVectors;
+    embedQuery?: (text: string) => Promise<number[]>;
+  } = {},
 ): Promise<CorpusQueryResult> {
   const topK = Math.max(1, Math.min(40, Number(opts.topK ?? 10) || 10));
   const perPaper = Math.max(0, Math.min(40, Number(opts.perPaper ?? 0) || 0));
@@ -485,7 +494,8 @@ export async function runCorpusQuery(
     services,
   );
 
-  const { text: answer, model } = await services.synthesize(enQuery, sources);
+  const runSynthesize = services.synthesize ?? synthesize;
+  const { text: answer, model } = await runSynthesize(enQuery, sources);
   const cited = citedPassages(answer);
   for (const source of sources) source.cited = cited.has(source.n);
   for (const [p, count] of perPaperCount) papers[p].hits = count;
@@ -524,7 +534,10 @@ export async function retrieveCorpusSources(
   articleIds: unknown,
   searchQuery: string,
   opts: { topK: number; perPaper: number; articleTypes?: MainArticleType[]; sectionGroups?: SectionGroup[] },
-  services: { rxfp1QueryVectors: typeof rxfp1QueryVectors } = { rxfp1QueryVectors },
+  services: {
+    rxfp1QueryVectors?: typeof rxfp1QueryVectors;
+    embedQuery?: (text: string) => Promise<number[]>;
+  } = {},
 ): Promise<CorpusRetrieval> {
   const { topK, perPaper } = opts;
   const articleTypes = opts.articleTypes ?? [];
@@ -559,7 +572,8 @@ export async function retrieveCorpusSources(
       const vector = rxfp1.vectors.get(rxfp1PassageKey(id, para.section, para.subsection, para.text));
       return vector ? [{ item, vector }] : [];
     });
-    const query = available.length ? (await services.rxfp1QueryVectors([enQuery])).get(enQuery) : undefined;
+    const fetchRxfp1 = services.rxfp1QueryVectors ?? rxfp1QueryVectors;
+    const query = available.length ? (await fetchRxfp1([enQuery])).get(enQuery) : undefined;
     if (available.length && !query) searchNotes.push("RXFP1 query embedding unavailable. Search used text matching.");
     const dense = query === undefined ? [] : available.map(({ item, vector }) =>
       ({ item, score: rxfp1Similarity(query, vector) })).sort((a, b) => b.score - a.score);
@@ -569,9 +583,25 @@ export async function retrieveCorpusSources(
       ...item, score, ranking: vectorHits.has(item) ? "legacy_vector" : "text_match",
     }));
   } else {
-    const query = await embedModel().getTextEmbedding(enQuery);
-    scored = passages.map(({ p, para, i }) => ({ p, para, score: cosineSimilarity(query, indexes[p].embeddings[i]) }))
+    // 埋め込みベクトル（EmbeddingGemma Biomed / OpenAI）＋ Okapi BM25 の RRF ハイブリッド検索。
+    const embed = services.embedQuery ?? ((q: string) => embedCorpusQuery(q, "qa"));
+    const query = await embed(enQuery);
+    const dense = passages
+      .map((item) => ({ item, score: cosineSimilarity(query, indexes[item.p].embeddings[item.i]) }))
       .sort((a, b) => b.score - a.score);
+    const lexical = rankByBM25(enQuery, passages, ({ para }) => `${para.section} ${para.subsection} ${para.text}`);
+    const fusionWindow = Math.max(topK * 4, 60);
+    const lexicalSet = new Set(lexical.slice(0, fusionWindow).map((h) => h.item));
+    const denseSet = new Set(dense.slice(0, fusionWindow).map((h) => h.item));
+    scored = fusePassageRanks(lexical, dense, fusionWindow).map(({ item, score }) => ({
+      ...item,
+      score,
+      ranking: denseSet.has(item) && lexicalSet.has(item)
+        ? "hybrid" as const
+        : denseSet.has(item)
+          ? "vector" as const
+          : "text_match" as const,
+    }));
   }
 
   const perPaperCount = new Map<number, number>();
@@ -711,7 +741,7 @@ export async function extractCorpusPassages(
     let queryVec: number[] | null = null;
     if (available.length) {
       try {
-        const embed = services.embedQuery ?? ((q: string) => embedModel().getTextEmbedding(q));
+        const embed = services.embedQuery ?? ((q: string) => embedCorpusQuery(q, "search"));
         queryVec = await embed(enQuery);
       } catch {
         searchNotes.push("Query embedding unavailable; fell back to keyword search.");

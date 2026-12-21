@@ -10,6 +10,7 @@ import { extractCorpusPassages, prepareCorpus, runCorpusQuery, type CorpusQueryR
 import { runQuickAnswer, transcribeJapanese, type QuickEvent } from "./quickAnswer.js";
 import { assignDocument, createFolder, deleteFolder, moveFolder, readLibrary, renameFolder, syncZotero, zoteroStatus } from "./library.js";
 import { MODELS, PATHS } from "./config.js";
+import { activeEmbeddingInfo } from "./embeddingStore.js";
 import { CANONICAL_FIGURE_ROUTE, canonicalFiguresDir } from "./canonicalStore.js";
 import { modelLabel } from "../shared/modelLabel.js";
 import { listRxfp1Articles } from "./rxfp1Corpus.js";
@@ -40,8 +41,9 @@ app.use(CANONICAL_FIGURE_ROUTE, express.static(canonicalFiguresDir(), { dotfiles
 
 // 状態確認
 app.get("/api/status", (_req, res) => {
+  const embed = activeEmbeddingInfo();
   res.json({
-    // 回答生成は Anthropic、埋め込みと翻訳は OpenAI なので両方の鍵が要る。
+    // 回答生成は Anthropic、翻訳（および OpenAI 埋め込み時）は OpenAI なので両方の鍵を確認する。
     hasApiKey: Boolean(process.env.OPENAI_API_KEY && process.env.ANTHROPIC_API_KEY),
     missingKeys: [
       process.env.OPENAI_API_KEY ? "" : "OPENAI_API_KEY",
@@ -49,6 +51,9 @@ app.get("/api/status", (_req, res) => {
     ].filter(Boolean),
     llmModel: MODELS.llm,
     llmLabel: modelLabel(MODELS.llm),
+    embedProvider: embed.provider,
+    embedModel: embed.model,
+    embedLabel: embed.label,
   });
 });
 
@@ -452,9 +457,19 @@ function sourceMarkdown(source: CorpusSource): string {
     source.doi ? `[DOI](https://doi.org/${source.doi})` : "",
     source.sourceUrl ? `[Source](${source.sourceUrl})` : "",
   ].filter(Boolean).join(" ");
+  const rankText =
+    source.ranking === "legacy_vector"
+      ? "RXFP1 vector"
+      : source.ranking === "text_match"
+        ? "Text match"
+        : source.ranking === "hybrid"
+          ? `Hybrid (RRF ${source.score.toFixed(4)})`
+          : source.ranking === "vector"
+            ? `Vector (${source.score.toFixed(4)})`
+            : `Score: ${source.score.toFixed(4)}`;
   return [
     `#### S${source.n}. ${source.label} — ${section}${source.cited ? " (cited)" : ""}`,
-    `- ${source.ranking === "legacy_vector" ? "RXFP1 vector" : source.ranking === "text_match" ? "Text match" : `Score: ${source.score.toFixed(4)}`} · Paragraph ${source.paragraphIndex}/${source.totalParagraphs} · ${source.sectionGroup}`,
+    `- ${rankText} · Paragraph ${source.paragraphIndex}/${source.totalParagraphs} · ${source.sectionGroup}`,
     source.title ? `- Title: ${source.title}` : "",
     cite ? `- Journal: ${cite}` : "",
     links ? `- Links: ${links}` : "",
@@ -519,9 +534,11 @@ if (fs.existsSync(clientDist)) {
 }
 
 app.listen(PORT, () => {
+  const embed = activeEmbeddingInfo();
   console.log(`[server] http://localhost:${PORT}`);
   const missing = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"].filter((key) => !process.env[key]);
   console.log(`[server] answer model: ${modelLabel(MODELS.llm)} (${MODELS.llm})`);
+  console.log(`[server] embed model: ${embed.label} (${embed.model}, cache: ${embed.namespace})`);
   console.log(`[server] api ready: ${missing.length ? `missing ${missing.join(", ")}` : "with OPENAI_API_KEY and ANTHROPIC_API_KEY"}`);
   // 分類前に取り込んだ論文を、起動のたびに裏で分類しておく（済んだものは飛ばす）。
   classifyUncheckedArticles().catch((e) => console.warn(`[classify] ${errorText(e)}`));

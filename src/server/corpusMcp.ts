@@ -6,7 +6,7 @@ import { z } from "zod";
 import { readCatalogArticleSets, type ArticleSet } from "./articleHarvester.js";
 import { doiKey } from "./canonicalStore.js";
 import { paragraphsOf, type Paragraph } from "./corpusRag.js";
-import { cachedEmbeddings, cosineSimilarity, embedModel } from "./embeddingStore.js";
+import { cachedCorpusEmbeddings, cosineSimilarity, embedCorpusQuery } from "./embeddingStore.js";
 import { descendantIds, readLibrary, rxfp1DocumentIds } from "./library.js";
 import { fusePassageRanks, rankByText, searchTerms } from "./passageRanking.js";
 import { loadRxfp1Index, rxfp1PassageKey, rxfp1QueryVectors, rxfp1Similarity } from "./rxfp1Index.js";
@@ -91,13 +91,13 @@ async function rankByVector(query: string, { passages, rxfp1 }: Corpus) {
     byPaper.set(id, paper);
   }
   const candidates = [...byPaper].flatMap(([id, paper]) => {
-    const vectors = cachedEmbeddings("corpus", id, paper.map((p) => p.text));
+    const vectors = cachedCorpusEmbeddings(id, paper[0]?.article.title ?? "", paper.map((p) => p.text));
     return vectors ? paper.map((item, i) => ({ item, vector: vectors[i] })) : [];
   });
   if (!candidates.length) return [];
   let queryVector: number[];
   try {
-    queryVector = await embedModel().getTextEmbedding(query);
+    queryVector = await embedCorpusQuery(query, "search");
   } catch {
     return [];
   }

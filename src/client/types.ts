@@ -5,6 +5,9 @@ export interface Status {
   missingKeys: string[];
   llmModel: string;
   llmLabel: string;
+  embedProvider?: "embeddinggemma" | "openai";
+  embedModel?: string;
+  embedLabel?: string;
 }
 
 export interface ReferenceRecord {
