@@ -1,5 +1,6 @@
 // 抽出した段落を外部の定額制 LLM（ChatGPT / Claude / Gemini 等）へ貼り付けるテキストに整形する。
 import { MAIN_ARTICLE_TYPE_LABEL } from "../shared/articleType.js";
+import { passageCitationLabel } from "../shared/citationLabel.js";
 import type { CorpusQueryResult, CorpusSource } from "./types.js";
 
 function sectionPath(source: CorpusSource): string {
@@ -18,8 +19,9 @@ export function formatPassageBlock(source: CorpusSource, includeNeighbors = true
     .filter(Boolean)
     .join(", ");
 
+  const tag = passageCitationLabel(source);
   const lines = [
-    `[S${source.n}] ${source.label} — ${source.title}${meta ? ` (${meta})` : ""}`,
+    `[${tag}] — ${source.title}${meta ? ` (${meta})` : ""}`,
     `Section: ${sectionPath(source)} (${source.sectionGroup}), ¶${source.paragraphIndex}/${source.totalParagraphs}`,
   ];
 
@@ -49,9 +51,9 @@ export function formatCopyContext(
 
   const instructions = [
     "Answer the question below using ONLY the provided research article passages; do not add outside knowledge.",
-    "Cite supporting passages by their identifiers in square brackets (e.g., [S1], [S2, S5]) after each claim. Keep the exact S-numbers shown below so I can jump back to the viewer.",
-    "Do not confuse numeric reference brackets inside the article text (e.g., [12]) with S-identifiers.",
-    "Attribute findings to each paper by its label (e.g., Montiel2026), compare agreements/discrepancies, and note when a statement relies on a Review rather than an Original article.",
+    "Cite supporting passages using their [AuthorYear Section] tag in square brackets after each claim (e.g., [Wu2017 Results] or [Wu2017 Results; Roux2023 Discussion]). Use the exact bracketed tag shown at the start of each passage, and deduplicate identical tags within the same brackets.",
+    "Do not use S-numbers or numeric reference brackets inside the article text (e.g., [12]) as citations.",
+    "Attribute findings to each paper by its label (e.g., Montiel2026), compare agreements/discrepancies, and note when a statement relies on a Review, Introduction, or Discussion citation rather than direct Results in an Original article.",
     "If the provided passages do not contain enough information to answer part of the question, state that clearly.",
     "Reply in the same language as the Question.",
   ].join("\n");

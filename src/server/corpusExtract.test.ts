@@ -55,7 +55,7 @@ test("extractCorpusPassages runs keyword-only and hybrid fallback on Mikita2014 
   assert.ok(fallback.sources.some((s) => /PURE/i.test(s.text)));
 });
 
-test("formatCopyContext formats selected passages, preserves S-numbers, and estimates tokens", () => {
+test("formatCopyContext formats selected passages with AuthorYear Section tags and estimates tokens", () => {
   const sample: CorpusQueryResult = {
     scope: "corpus",
     scopeLabel: "Folder: general",
@@ -121,14 +121,16 @@ test("formatCopyContext formats selected passages, preserves S-numbers, and esti
   const withPrompt = formatCopyContext(sample, new Set([1]), { includePrompt: true });
   assert.match(withPrompt, /Question: 血液混入の影響は？/);
   assert.match(withPrompt, /Search query \(EN\): Effect of blood contamination/);
-  assert.match(withPrompt, /\[S1\] Mikita2014 — The Direct Boil-LAMP method \(Original article, Kei Mikita et al\., 2014/);
+  assert.match(withPrompt, /\[AuthorYear Section\]/);
+  assert.match(withPrompt, /\[Mikita2014 Results\] — The Direct Boil-LAMP method \(Original article, Kei Mikita et al\., 2014/);
   assert.match(withPrompt, /\[Previous ¶\] Undiluted blood inhibited the reaction\./);
   assert.match(withPrompt, /\[Matched ¶\] PURE kit purification restored sensitivity\./);
-  assert.doesNotMatch(withPrompt, /\[S2\]/);
+  assert.doesNotMatch(withPrompt, /\[Mikita2014 Discussion\]/);
+  assert.doesNotMatch(withPrompt, /\[S1\]/);
 
   const passagesOnly = formatCopyContext(sample, new Set([2]), { includePrompt: false });
   assert.doesNotMatch(passagesOnly, /Question:/);
-  assert.match(passagesOnly, /\[S2\] Mikita2014/);
+  assert.match(passagesOnly, /\[Mikita2014 Discussion\] — The Direct Boil-LAMP method/);
 
   assert.ok(estimateTokens(withPrompt) > 100);
 });

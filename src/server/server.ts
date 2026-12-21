@@ -12,6 +12,7 @@ import { assignDocument, createFolder, deleteFolder, moveFolder, readLibrary, re
 import { MODELS, PATHS } from "./config.js";
 import { activeEmbeddingInfo } from "./embeddingStore.js";
 import { CANONICAL_FIGURE_ROUTE, canonicalFiguresDir } from "./canonicalStore.js";
+import { expandPassageCitations, passageCitationLabel } from "../shared/citationLabel.js";
 import { modelLabel } from "../shared/modelLabel.js";
 import { listRxfp1Articles } from "./rxfp1Corpus.js";
 import { readManuscript } from "./manuscriptDocx.js";
@@ -468,7 +469,7 @@ function sourceMarkdown(source: CorpusSource): string {
             ? `Vector (${source.score.toFixed(4)})`
             : `Score: ${source.score.toFixed(4)}`;
   return [
-    `#### S${source.n}. ${source.label} — ${section}${source.cited ? " (cited)" : ""}`,
+    `#### [${passageCitationLabel(source)}] (S${source.n}) — ${section}${source.cited ? " (cited)" : ""}`,
     `- ${rankText} · Paragraph ${source.paragraphIndex}/${source.totalParagraphs} · ${source.sectionGroup}`,
     source.title ? `- Title: ${source.title}` : "",
     cite ? `- Journal: ${cite}` : "",
@@ -495,7 +496,8 @@ function resultMarkdown(result: CorpusQueryResult): string {
   if (result.scopeLabel) parts.push("", `*Scope: ${result.scopeLabel}*`);
   for (const note of result.searchNotes ?? []) parts.push("", note);
   parts.push("", `*Papers (${result.papers.length}): ${result.papers.map((p) => p.label).join(", ")} — ${settings}*`);
-  parts.push("", "### Answer", "", result.answer || "");
+  const formattedAnswer = result.answer ? expandPassageCitations(result.answer, result.sources ?? []) : "";
+  parts.push("", "### Answer", "", formattedAnswer);
   if (result.sources.length) {
     parts.push("", `### Sources (${result.sources.length})`, "", result.sources.map(sourceMarkdown).join("\n\n"));
   }
