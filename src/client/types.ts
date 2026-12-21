@@ -172,6 +172,10 @@ export interface CorpusSource {
   text: string;
   beforeText?: string;
   afterText?: string;
+  // 正本の構造化マークから数値参考文献マーカーのみを除去した LLM 向け本文（差分があるときのみ設定）
+  llmText?: string;
+  llmBeforeText?: string;
+  llmAfterText?: string;
 }
 
 export interface CorpusQueryResult {

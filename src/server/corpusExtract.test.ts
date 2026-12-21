@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { rankByBM25 } from "./passageRanking.js";
-import { extractCorpusPassages } from "./corpusRag.js";
+import { citedPassages, extractCorpusPassages } from "./corpusRag.js";
 import { sessionMarkdown } from "./sessionMarkdown.js";
-import { estimateTokens, formatCopyContext } from "../client/copyContext.js";
+import { estimateTokens, formatCopyContext, QA_INSTRUCTIONS } from "../client/copyContext.js";
 import type { CorpusQueryResult } from "../client/types.js";
 
 test("rankByBM25 handles 2-char abbreviations, stemming, phrases, and OR synonyms", () => {
@@ -51,15 +51,15 @@ test("extractCorpusPassages runs keyword-only and hybrid fallback on Mikita2014 
   assert.ok(fallback.sources.some((s) => /PURE/i.test(s.text)));
 });
 
-test("formatCopyContext formats selected passages with AuthorYear Section tags and estimates tokens", () => {
+test("formatCopyContext keeps only the 5 minimal passage fields, strips metadata/search info, and matches citation parser", () => {
   const sample: CorpusQueryResult = {
     scope: "corpus",
-    scopeLabel: "Folder: general",
-    articleIds: ["Mikita2014"],
+    scopeLabel: "Folder: SECRET-FOLDER-NAME",
+    articleIds: ["Petrocelli2023", "Santos2018"],
     papers: [],
     skipped: [],
-    originalQuery: "血液混入の影響は？",
-    enQuery: "Effect of blood contamination",
+    originalQuery: "軟骨細胞でのOXTR発現は？",
+    enQuery: "SECRET-ENGLISH-SEARCH-QUERY",
     sectionGroups: [],
     topK: 15,
     perPaper: 3,
@@ -67,38 +67,62 @@ test("formatCopyContext formats selected passages with AuthorYear Section tags a
     sources: [
       {
         n: 1,
-        articleId: "Mikita2014",
-        label: "Mikita2014",
+        articleId: "Petrocelli2023",
+        label: "Petrocelli2023",
         score: 0.03,
         ranking: "hybrid",
         cited: false,
-        title: "The Direct Boil-LAMP method",
-        authors: "Kei Mikita, Takuya Maeda",
-        year: "2014",
-        journal: "Parasitology International",
-        doi: "10.1016/j.parint.2014.07.007",
-        sourceUrl: "",
+        title: "SECRET-TITLE-ONE",
+        authors: "SECRET-AUTHOR-ONE, Second Author",
+        year: "2023",
+        journal: "SECRET-JOURNAL-ONE",
+        doi: "10.1000/secret-doi-1",
+        sourceUrl: "https://example.org/secret-url-1",
         articleType: "original",
         section: "3. Results",
-        subsection: "3.4. Effect of blood contamination",
+        subsection: "3.1. Chondrocytes",
         sectionGroup: "results",
-        paragraphIndex: 2,
-        totalParagraphs: 3,
-        text: "PURE kit purification restored sensitivity.",
-        beforeText: "Undiluted blood inhibited the reaction.",
+        paragraphIndex: 1,
+        totalParagraphs: 4,
+        text: "Primary human chondrocytes expressed OXTR [20] as shown by Wu et al. (2017).",
+        llmText: "Primary human chondrocytes expressed OXTR as shown by Wu et al. (2017).",
+        beforeText: "Previous paragraph text [19].",
+        llmBeforeText: "Previous paragraph text.",
       },
       {
+        // 同一論文・同一セクションの別段落（別々の ID が付き、個別に解決できること）
         n: 2,
-        articleId: "Mikita2014",
-        label: "Mikita2014",
+        articleId: "Petrocelli2023",
+        label: "Petrocelli2023",
+        score: 0.025,
+        ranking: "hybrid",
+        cited: false,
+        title: "SECRET-TITLE-ONE",
+        authors: "SECRET-AUTHOR-ONE, Second Author",
+        year: "2023",
+        journal: "SECRET-JOURNAL-ONE",
+        doi: "10.1000/secret-doi-1",
+        sourceUrl: "https://example.org/secret-url-1",
+        articleType: "original",
+        section: "3. Results",
+        subsection: "3.2. OA comparison",
+        sectionGroup: "results",
+        paragraphIndex: 2,
+        totalParagraphs: 4,
+        text: "OA chondrocytes showed lower OXTR mRNA (n = 12, p < 0.01) [23].",
+      },
+      {
+        n: 3,
+        articleId: "Santos2018",
+        label: "Santos2018",
         score: 0.02,
         ranking: "text_match",
         cited: false,
-        title: "The Direct Boil-LAMP method",
-        authors: "Kei Mikita",
-        year: "2014",
-        journal: "Parasitology International",
-        doi: "10.1016/j.parint.2014.07.007",
+        title: "SECRET-TITLE-TWO",
+        authors: "SECRET-AUTHOR-TWO",
+        year: "2018",
+        journal: "SECRET-JOURNAL-TWO",
+        doi: "10.1000/secret-doi-2",
         sourceUrl: "",
         articleType: "original",
         section: "4. Discussion",
@@ -106,24 +130,47 @@ test("formatCopyContext formats selected passages with AuthorYear Section tags a
         sectionGroup: "discussion",
         paragraphIndex: 1,
         totalParagraphs: 8,
-        text: "Unselected passage.",
+        text: "Unselected discussion passage.",
       },
     ],
   };
 
-  const withPrompt = formatCopyContext(sample, new Set([1]), { includePrompt: true });
-  assert.match(withPrompt, /## Question\n\n血液混入の影響は？/);
-  assert.match(withPrompt, /Search query \(EN\): Effect of blood contamination/);
-  assert.match(withPrompt, /\[AuthorYear Section\]/);
-  assert.match(withPrompt, /^### \[Mikita2014 Results\] — The Direct Boil-LAMP method \(Original article, Kei Mikita et al\., 2014/m);
-  assert.match(withPrompt, /\[Previous ¶\] Undiluted blood inhibited the reaction\./);
-  assert.match(withPrompt, /\[Matched ¶\] PURE kit purification restored sensitivity\./);
-  assert.doesNotMatch(withPrompt, /\[Mikita2014 Discussion\]/);
-  assert.doesNotMatch(withPrompt, /\[S1\]/);
+  const withPrompt = formatCopyContext(sample, new Set([1, 2]), { includePrompt: true });
 
-  const passagesOnly = formatCopyContext(sample, new Set([2]), { includePrompt: false });
+  // 必須 5 項目（段落ID・論文ラベル・論文種別・セクション種別・本文）が含まれ、同一論文・同一セクションの 2 段落が別 ID になる
+  assert.match(withPrompt, /## Question\n\n軟骨細胞でのOXTR発現は？/);
+  assert.match(withPrompt, /^\[S1\] Petrocelli2023 \| Original \| Results\n\[Previous ¶\] Previous paragraph text\.\n\n\[Matched ¶\] Primary human chondrocytes expressed OXTR as shown by Wu et al\. \(2017\)\./m);
+  assert.match(withPrompt, /^\[S2\] Petrocelli2023 \| Original \| Results\nOA chondrocytes showed lower OXTR mRNA \(n = 12, p < 0\.01\) \[23\]\./m);
+  assert.doesNotMatch(withPrompt, /\[S3\]/);
+
+  // 不要な書誌メタデータ・検索クエリ・フォルダ名は LLM 入力に含まれない
+  for (const forbidden of [
+    "SECRET-TITLE-ONE",
+    "SECRET-AUTHOR-ONE",
+    "SECRET-JOURNAL-ONE",
+    "10.1000/secret-doi-1",
+    "SECRET-ENGLISH-SEARCH-QUERY",
+    "SECRET-FOLDER-NAME",
+    "3.1. Chondrocytes",
+    "¶1/4",
+  ]) {
+    assert.ok(!withPrompt.includes(forbidden), `unexpected metadata leaked into LLM prompt: ${forbidden}`);
+  }
+
+  // 一方、元データ（ビューア用）と保存用 Markdown には書誌情報と原文が維持される
+  assert.equal(sample.sources[0].title, "SECRET-TITLE-ONE");
+  assert.equal(sample.sources[0].text, "Primary human chondrocytes expressed OXTR [20] as shown by Wu et al. (2017).");
+
+  // 回答指示の引用例が実際の回答パーサーで解釈でき、同一論文・同一セクションの S1/S2 が別々に解決される
+  const parsedExamples = citedPassages(QA_INSTRUCTIONS);
+  assert.deepEqual([...parsedExamples].sort((a, b) => a - b), [1, 2]);
+  const byN = new Map(sample.sources.map((s) => [s.n, s]));
+  assert.equal(byN.get(1)?.subsection, "3.1. Chondrocytes");
+  assert.equal(byN.get(2)?.subsection, "3.2. OA comparison");
+
+  const passagesOnly = formatCopyContext(sample, new Set([3]), { includePrompt: false });
   assert.doesNotMatch(passagesOnly, /## Question/);
-  assert.match(passagesOnly, /^### \[Mikita2014 Discussion\] — The Direct Boil-LAMP method/m);
+  assert.equal(passagesOnly, "[S3] Santos2018 | Original | Discussion\nUnselected discussion passage.");
 
   assert.ok(estimateTokens(withPrompt) > 100);
 });

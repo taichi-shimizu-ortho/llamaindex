@@ -120,7 +120,7 @@ function contextOf(sources: CorpusSource[]): string {
       // 総説かどうかだけ渡す（総説の記述を一次の結果と区別して書かせるため）。
       const kind = s.articleType === "review" ? ` (${MAIN_ARTICLE_TYPE_LABEL.review})` : "";
       const section = s.subsection ? `${s.section} > ${s.subsection}` : s.section;
-      return `[S${s.n}]${kind} — ${section}\n${s.text}`;
+      return `[S${s.n}]${kind} — ${section}\n${s.llmText ?? s.text}`;
     })
     .join("\n\n");
 }

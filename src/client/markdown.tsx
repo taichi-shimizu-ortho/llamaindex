@@ -3,7 +3,7 @@
 // - 本文中の [12] などの引用番号は参照文献メタデータ（ReferenceMapContext があれば）
 import { createContext, Fragment, useContext } from "react";
 import type { ReactNode } from "react";
-import { PASSAGE_CITATION_GROUP_RE, passageCitationLabel } from "../shared/citationLabel.js";
+import { formatPassageId, PASSAGE_CITATION_GROUP_RE } from "../shared/citationLabel.js";
 import type { CorpusSource, ReferenceRecord } from "./types.js";
 
 // 本文中の引用番号 [83] / [ 1 , 2 ] を参照文献メタデータに紐付けるための索引。
@@ -38,10 +38,10 @@ function PassageCitation({ source, onOpen, label }: { source: CorpusSource; onOp
         if (e.key === "Enter") onOpen?.(source.n);
       }}
     >
-      <span className="cite-num">{label ?? passageCitationLabel(source)}</span>
+      <span className="cite-num">{label ?? formatPassageId(source.n)}</span>
       <span className="cite-pop" role="tooltip">
         <span className="cite-pop-idx">
-          S{source.n} · {section} · ¶{source.paragraphIndex}/{source.totalParagraphs}
+          {formatPassageId(source.n)} · {source.label} · {section} · ¶{source.paragraphIndex}/{source.totalParagraphs}
         </span>
         <span className="cite-pop-title">{source.title}</span>
         <span className="cite-pop-meta">
@@ -78,22 +78,24 @@ function renderPassageGroup(group: string, passages: PassageMap, keyBase: string
       </span>
     );
   }
-  const seenLabels = new Set<string>();
-  const items: Array<{ key: string; label: string; source?: CorpusSource }> = [];
+  const seenNs = new Set<number>();
+  const items: Array<{ n: number; source?: CorpusSource }> = [];
   for (const n of numbers) {
-    const source = passages.sources.get(n);
-    const label = source ? passageCitationLabel(source) : `S${n}`;
-    if (seenLabels.has(label)) continue;
-    seenLabels.add(label);
-    items.push({ key: `${n}-${label}`, label, source });
+    if (seenNs.has(n)) continue;
+    seenNs.add(n);
+    items.push({ n, source: passages.sources.get(n) });
   }
   return (
     <span className="cite-group" key={keyBase}>
       [
       {items.map((item, idx) => (
-        <span className="cite-item" key={item.key}>
-          {idx > 0 && "; "}
-          {item.source ? <PassageCitation source={item.source} onOpen={passages.onOpen} label={item.label} /> : item.label}
+        <span className="cite-item" key={item.n}>
+          {idx > 0 && ", "}
+          {item.source ? (
+            <PassageCitation source={item.source} onOpen={passages.onOpen} label={formatPassageId(item.source.n)} />
+          ) : (
+            formatPassageId(item.n)
+          )}
         </span>
       ))}
       ]

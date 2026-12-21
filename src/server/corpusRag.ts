@@ -7,8 +7,10 @@ import fs from "node:fs";
 import { resolveEmbedProvider, type EmbedProvider } from "./config.js";
 import { cachedCorpusEmbeddings, cosineSimilarity, embedCorpusQuery, getCorpusEmbeddings } from "./embeddingStore.js";
 import { hasJapanese, translateToEnglish } from "./llm.js";
-import { articleSetSourcePath, loadArticleSet, resolveArticleId, type ArticleSet } from "./articleHarvester.js";
+import { articleSetSourcePath, canonicalEntryFor, loadArticleSet, resolveArticleId, type ArticleSet } from "./articleHarvester.js";
 import type { MainArticleType } from "../shared/articleType.js";
+import { parsePassageCitations } from "../shared/citationLabel.js";
+import { canonicalLlmParagraphMap } from "./refMarkerStrip.js";
 import { isRxfp1Article, RXFP1_ARTICLE_PREFIX } from "../shared/rxfp1.js";
 import { isRxfp1Body, loadRxfp1Corpus } from "./rxfp1Corpus.js";
 import { rxfp1DocumentIds } from "./library.js";
@@ -368,6 +370,10 @@ export interface CorpusSource {
   // 抽出モードで前後段落を同梱したときだけ入る（同一節・小見出し内のみ）
   beforeText?: string;
   afterText?: string;
+  // 正本の構造化マークから数値参考文献マーカーのみを除去した LLM 向け本文（差分があるときのみ設定）
+  llmText?: string;
+  llmBeforeText?: string;
+  llmAfterText?: string;
 }
 
 export interface CorpusQueryResult {
@@ -419,13 +425,26 @@ function normalizeGroups(value: unknown): SectionGroup[] {
   return ALL_GROUPS.filter((g) => value.includes(g));
 }
 
-// 回答中の [S3] / [S2, S7] を拾う。
+// 回答中の [S3] / [S03] / [S2, S7] / [S2; S7] を拾う。
 export function citedPassages(answer: string): Set<number> {
-  const cited = new Set<number>();
-  for (const group of answer.match(/\[\s*S\d+(?:\s*[,;]\s*S\d+)*\s*\]/g) ?? []) {
-    for (const n of group.match(/\d+/g) ?? []) cited.add(Number(n));
-  }
-  return cited;
+  return parsePassageCitations(answer);
+}
+
+// 正本 Article の構造化マークから、LLM 向け本文（数値参考文献マーカーのみ除去）を引く表を作る。
+// 正本が無い論文（旧 article_sets / RXFP1 等）は空マップを返し、原文をそのまま使う。
+function llmTextLookupFor(articleId: string, cacheMap: Map<string, Map<string, string>>): Map<string, string> {
+  const existing = cacheMap.get(articleId);
+  if (existing) return existing;
+  const entry = canonicalEntryFor(articleId);
+  const built = entry ? canonicalLlmParagraphMap(entry.article) : new Map<string, string>();
+  cacheMap.set(articleId, built);
+  return built;
+}
+
+function llmTextOf(text: string | undefined, lookup: Map<string, string>): string | undefined {
+  if (!text || !lookup.size) return undefined;
+  const stripped = lookup.get(text.replace(/\s+/g, " ").trim());
+  return stripped && stripped !== text ? stripped : undefined;
 }
 
 export interface CorpusRetrieval {
@@ -523,8 +542,11 @@ export async function retrieveCorpusSources(
     picked.push(hit);
   }
 
+  const llmMaps = new Map<string, Map<string, string>>();
   const sources: CorpusSource[] = picked.map(({ p, para, score, ranking }, i) => {
     const paper = papers[p];
+    const lookup = llmTextLookupFor(paper.id, llmMaps);
+    const llmText = llmTextOf(para.text, lookup);
     return {
       n: i + 1,
       articleId: paper.id,
@@ -545,6 +567,7 @@ export async function retrieveCorpusSources(
       paragraphIndex: para.paragraphIndex,
       totalParagraphs: para.totalParagraphs,
       text: para.text,
+      ...(llmText ? { llmText } : {}),
     };
   });
 
@@ -698,10 +721,15 @@ export async function extractCorpusPassages(
     return adj.text;
   };
 
+  const llmMaps = new Map<string, Map<string, string>>();
   const sources: CorpusSource[] = picked.map(({ p, para, i, score, ranking }, idx) => {
     const paper = papers[p];
     const beforeText = neighborText(p, i, -1);
     const afterText = neighborText(p, i, 1);
+    const lookup = llmTextLookupFor(paper.id, llmMaps);
+    const llmText = llmTextOf(para.text, lookup);
+    const llmBeforeText = llmTextOf(beforeText, lookup);
+    const llmAfterText = llmTextOf(afterText, lookup);
     return {
       n: idx + 1,
       articleId: paper.id,
@@ -724,6 +752,9 @@ export async function extractCorpusPassages(
       text: para.text,
       ...(beforeText ? { beforeText } : {}),
       ...(afterText ? { afterText } : {}),
+      ...(llmText ? { llmText } : {}),
+      ...(llmBeforeText ? { llmBeforeText } : {}),
+      ...(llmAfterText ? { llmAfterText } : {}),
     };
   });
 

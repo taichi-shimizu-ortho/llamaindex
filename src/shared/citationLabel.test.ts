@@ -3,26 +3,38 @@ import { test } from "node:test";
 import {
   citationSectionLabel,
   expandPassageCitations,
+  formatPassageId,
+  llmSectionLabel,
+  parsePassageCitations,
   passageCitationLabel,
   type CitationSourceLike,
 } from "./citationLabel.js";
 
-test("citationSectionLabel maps section groups to concise labels and preserves Figure/Table numbers", () => {
+test("citationSectionLabel and llmSectionLabel map section groups accurately", () => {
   assert.equal(citationSectionLabel({ section: "1. Introduction", sectionGroup: "intro" }), "Intro");
+  assert.equal(llmSectionLabel({ section: "1. Introduction", sectionGroup: "intro" }), "Introduction");
   assert.equal(citationSectionLabel({ section: "2. Materials and Methods", sectionGroup: "methods" }), "Methods");
-  assert.equal(citationSectionLabel({ section: "3.2. Expression of OXTR in primary chondrocytes", sectionGroup: "results" }), "Results");
-  assert.equal(citationSectionLabel({ section: "4. Discussion", sectionGroup: "discussion" }), "Discussion");
-  assert.equal(citationSectionLabel({ section: "Conclusions", sectionGroup: "conclusion" }), "Conclusion");
-  assert.equal(citationSectionLabel({ section: "Oxytocin and bone metabolism", sectionGroup: "review" }), "Review");
+  assert.equal(llmSectionLabel({ section: "3.2. Expression of OXTR in primary chondrocytes", sectionGroup: "results" }), "Results");
+  assert.equal(llmSectionLabel({ section: "4. Discussion", sectionGroup: "discussion" }), "Discussion");
+  assert.equal(llmSectionLabel({ section: "Conclusions", sectionGroup: "conclusion" }), "Conclusion");
+  assert.equal(llmSectionLabel({ section: "Oxytocin and bone metabolism", sectionGroup: "review" }), "Review");
   assert.equal(citationSectionLabel({ section: "Fig. 2A Expression of OXTR", sectionGroup: "figure" }), "Figure 2A");
-  assert.equal(citationSectionLabel({ section: "Figure", sectionGroup: "figure" }), "Figure");
+  assert.equal(llmSectionLabel({ section: "Fig. 2A Expression of OXTR", sectionGroup: "figure" }), "Figure");
   assert.equal(citationSectionLabel({ section: "Table 1 Baseline characteristics", sectionGroup: "table" }), "Table 1");
+  assert.equal(llmSectionLabel({ section: "Table 1 Baseline characteristics", sectionGroup: "table" }), "Table");
   assert.equal(citationSectionLabel({ section: "Abstract", sectionGroup: "other" }), "Abstract");
+  assert.equal(llmSectionLabel({ section: "Abstract", sectionGroup: "other" }), "Abstract");
   assert.equal(citationSectionLabel({ section: "1. Background overview", sectionGroup: "other" }), "Background overview");
   assert.equal(
     citationSectionLabel({ section: "A very long miscellaneous heading that exceeds twenty four characters", sectionGroup: "other" }),
     "Other",
   );
+  assert.equal(formatPassageId(1), "S1");
+  assert.equal(formatPassageId(12), "S12");
+});
+
+test("parsePassageCitations handles single, multi, padded, and ignores non-S brackets", () => {
+  assert.deepEqual([...parsePassageCitations("主張A [S1]。主張B [S02, S10; S12]。論文内番号 [20] (23)。")].sort((a, b) => a - b), [1, 2, 10, 12]);
 });
 
 test("expandPassageCitations replaces S-numbers with AuthorYear Section and deduplicates within brackets", () => {

@@ -1,39 +1,37 @@
 // 抽出した段落を、ブラウザの LLM（Monica / ChatGPT / Claude / Gemini 等）のテキストボックスに貼り付ける md に整形する。
+// LLM 入力は 5 項目（段落ID・論文ラベル・論文種別・セクション種別・本文）に最小化し、
+// タイトル・雑誌名・DOI・著者一覧・検索クエリ・フォルダ名は含めない。
 import { MAIN_ARTICLE_TYPE_LABEL } from "../shared/articleType.js";
-import { passageCitationLabel } from "../shared/citationLabel.js";
+import { formatPassageId, llmSectionLabel } from "../shared/citationLabel.js";
 import type { CorpusQueryResult, CorpusSource } from "./types.js";
 
-function sectionPath(source: CorpusSource): string {
-  return source.subsection ? `${source.section} > ${source.subsection}` : source.section;
-}
+export const QA_INSTRUCTIONS = [
+  "提供された抜粋だけを使い、質問と同じ言語で答えてください。最初に結論を述べ、各主張の直後に根拠となる段落IDを角括弧で付けてください（例：[S1]、[S1, S2]）。引用には段落見出しのIDだけを使い、本文内の参考文献番号は使わないでください。",
+  "主要な知見は論文ラベルで帰属を示してください。原著が直接報告した結果と、序論・考察・総説における先行研究の紹介や解釈を区別してください。同じ研究の再引用を独立した確認として扱わないでください。",
+  "結論に関わる対象種、細胞・組織、処置、測定対象を明示してください。たとえば、mRNAの増加をタンパク質量の増加と言い換えないでください。知見が食い違う場合は、その論文・セクション・条件を示してください。質問対象について根拠が足りない場合は、別の対象から推定で埋めず、判断できないと明記してください。",
+].join("\n\n");
 
 export function formatPassageBlock(source: CorpusSource, includeNeighbors = true): string {
-  const firstAuthor = source.authors.split(",")[0]?.trim();
-  const meta = [
-    source.articleType ? `${MAIN_ARTICLE_TYPE_LABEL[source.articleType]} article` : "",
-    firstAuthor ? `${firstAuthor} et al.` : "",
-    source.year,
-    source.journal,
-    source.doi ? `DOI: ${source.doi}` : "",
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const id = formatPassageId(source.n);
+  const articleType = source.articleType ? MAIN_ARTICLE_TYPE_LABEL[source.articleType] : "Unknown";
+  const sectionType = llmSectionLabel(source);
+  const header = `[${id}] ${source.label} | ${articleType} | ${sectionType}`;
 
-  const tag = passageCitationLabel(source);
-  const lines = [
-    `### [${tag}] — ${source.title}${meta ? ` (${meta})` : ""}`,
-    `Section: ${sectionPath(source)} (${source.sectionGroup}), ¶${source.paragraphIndex}/${source.totalParagraphs}`,
-    "",
-  ];
+  const mainText = source.llmText ?? source.text;
+  const beforeText = source.llmBeforeText ?? source.beforeText;
+  const afterText = source.llmAfterText ?? source.afterText;
 
-  if (includeNeighbors && (source.beforeText || source.afterText)) {
-    if (source.beforeText) lines.push(`[Previous ¶] ${source.beforeText}`, "");
-    lines.push(`[Matched ¶] ${source.text}`);
-    if (source.afterText) lines.push("", `[Next ¶] ${source.afterText}`);
-  } else {
-    lines.push(source.text);
+  if (includeNeighbors && (beforeText || afterText)) {
+    const body = [
+      beforeText ? `[Previous ¶] ${beforeText}` : "",
+      `[Matched ¶] ${mainText}`,
+      afterText ? `[Next ¶] ${afterText}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    return `${header}\n${body}`;
   }
-  return lines.join("\n");
+  return `${header}\n${mainText}`;
 }
 
 export function formatCopyContext(
@@ -50,24 +48,7 @@ export function formatCopyContext(
     return passages;
   }
 
-  const instructions = [
-    "Answer the question below using ONLY the provided research article passages; do not add outside knowledge.",
-    "Cite supporting passages using their [AuthorYear Section] tag in square brackets after each claim (e.g., [Wu2017 Results] or [Wu2017 Results; Roux2023 Discussion]). Use the exact bracketed tag shown at the start of each passage, and deduplicate identical tags within the same brackets.",
-    "Do not use S-numbers or numeric reference brackets inside the article text (e.g., [12]) as citations.",
-    "Attribute findings to each paper by its label (e.g., Montiel2026), compare agreements/discrepancies, and note when a statement relies on a Review, Introduction, or Discussion citation rather than direct Results in an Original article.",
-    "If the provided passages do not contain enough information to answer part of the question, state that clearly.",
-    "Reply in the same language as the Question.",
-  ].map((line) => `- ${line}`).join("\n");
-
-  const queryLines = [result.originalQuery];
-  if (result.enQuery && result.enQuery !== result.originalQuery) {
-    queryLines.push("", `Search query (EN): ${result.enQuery}`);
-  }
-  if (result.scopeLabel) {
-    queryLines.push("", `Scope: ${result.scopeLabel} (${picked.length} passages from ${new Set(picked.map((p) => p.label)).size} papers)`);
-  }
-
-  return `## Instructions\n\n${instructions}\n\n## Question\n\n${queryLines.join("\n")}\n\n## Passages\n\n${passages}`;
+  return `## Instructions\n\n${QA_INSTRUCTIONS}\n\n## Question\n\n${result.originalQuery}\n\n## Passages\n\n${passages}`;
 }
 
 export function estimateTokens(text: string): number {

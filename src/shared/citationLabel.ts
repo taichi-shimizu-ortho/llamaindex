@@ -1,5 +1,4 @@
-// RAG 回答・外部 LLM 用コピー・Obsidian 保存 Markdown で共通に使う引用ラベル（AuthorYear Section）。
-// 例: [Wu2017 Results], [Roux2020 Intro; Roux2023 Discussion]
+// RAG 回答・外部 LLM 用コピー・ビューア引用パーサーで共通に使うラベルとパース処理。
 
 export interface CitationSourceLike {
   n: number;
@@ -11,6 +10,17 @@ export interface CitationSourceLike {
 
 const SHORT_GROUP_LABEL: Record<string, string> = {
   intro: "Intro",
+  methods: "Methods",
+  results: "Results",
+  discussion: "Discussion",
+  conclusion: "Conclusion",
+  review: "Review",
+  figure: "Figure",
+  table: "Table",
+};
+
+const LLM_GROUP_LABEL: Record<string, string> = {
+  intro: "Introduction",
   methods: "Methods",
   results: "Results",
   discussion: "Discussion",
@@ -42,12 +52,34 @@ export function citationSectionLabel(source: Pick<CitationSourceLike, "section" 
   return "Other";
 }
 
+// LLM 入力用のセクション種別（Results / Discussion / Introduction / Review 等）
+export function llmSectionLabel(source: Pick<CitationSourceLike, "section" | "sectionGroup">): string {
+  const mapped = LLM_GROUP_LABEL[source.sectionGroup];
+  if (mapped) return mapped;
+  const cleaned = (source.section ?? "").replace(/^\d+(?:\.\d+)*\.?\s+/, "").trim();
+  if (/^abstract\b/i.test(cleaned)) return "Abstract";
+  return "Other";
+}
+
+export function formatPassageId(n: number): string {
+  return `S${n}`;
+}
+
 export function passageCitationLabel(source: Pick<CitationSourceLike, "label" | "section" | "sectionGroup">): string {
   const section = citationSectionLabel(source);
   return section ? `${source.label} ${section}` : source.label;
 }
 
 export const PASSAGE_CITATION_GROUP_RE = /\[\s*S\d+(?:\s*[,;]\s*S\d+)*\s*\]/g;
+
+// 回答中の [S1] / [S01] / [S1, S2] / [S1; S2] から段落番号をすべて拾う。
+export function parsePassageCitations(text: string): Set<number> {
+  const cited = new Set<number>();
+  for (const group of text.match(PASSAGE_CITATION_GROUP_RE) ?? []) {
+    for (const digits of group.match(/\d+/g) ?? []) cited.add(Number(digits));
+  }
+  return cited;
+}
 
 // 回答中の [S10, S12] を [Wu2017 Results; Roux2023 Discussion] に展開する。
 // 同じ括弧内で同一ラベルが重複する場合は 1 つにまとめる。

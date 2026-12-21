@@ -1,5 +1,5 @@
 // RAG 画面の検索1回分を Obsidian の md にする。残すのは質問と、ブラウザの LLM に渡した段落だけ（回答は残さない）。
-import { passageCitationLabel } from "../shared/citationLabel.js";
+import { formatPassageId } from "../shared/citationLabel.js";
 import type { CorpusQueryResult, CorpusSource } from "./corpusRag.js";
 
 function formatTimestamp(d: Date): string {
@@ -25,7 +25,7 @@ function sourceMarkdown(source: CorpusSource): string {
             ? `Vector (${source.score.toFixed(4)})`
             : `Score: ${source.score.toFixed(4)}`;
   const head = [
-    `#### [${passageCitationLabel(source)}] (S${source.n}) — ${section}`,
+    `#### [${formatPassageId(source.n)}] ${source.label} — ${section}`,
     `- ${rankText} · Paragraph ${source.paragraphIndex}/${source.totalParagraphs} · ${source.sectionGroup}`,
     source.title ? `- Title: ${source.title}` : "",
     cite ? `- Journal: ${cite}` : "",
