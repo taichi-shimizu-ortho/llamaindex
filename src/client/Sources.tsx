@@ -41,7 +41,7 @@ export function CorpusSourceCard({
   onPreview,
 }: {
   source: CorpusSource;
-  flash: boolean;
+  flash?: boolean;
   selected?: boolean;
   onToggleSelect?: () => void;
   // 論文の本文の中でこの段落を開く

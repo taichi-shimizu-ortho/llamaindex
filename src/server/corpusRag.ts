@@ -4,11 +4,11 @@
 // 索引に入れるのは本文・図の legend・表だけ。abstract と参照文献は入れない。
 // 埋め込みは論文ごとにディスクキャッシュするので、論文の組み合わせを変えても再埋め込みしない。
 import fs from "node:fs";
-import { MODELS, resolveEmbedProvider, type EmbedProvider } from "./config.js";
+import { resolveEmbedProvider, type EmbedProvider } from "./config.js";
 import { cachedCorpusEmbeddings, cosineSimilarity, embedCorpusQuery, getCorpusEmbeddings } from "./embeddingStore.js";
-import { generateAnswer, hasJapanese, translateToEnglish } from "./llm.js";
+import { hasJapanese, translateToEnglish } from "./llm.js";
 import { articleSetSourcePath, loadArticleSet, resolveArticleId, type ArticleSet } from "./articleHarvester.js";
-import { MAIN_ARTICLE_TYPE_LABEL, type MainArticleType } from "../shared/articleType.js";
+import type { MainArticleType } from "../shared/articleType.js";
 import { isRxfp1Article, RXFP1_ARTICLE_PREFIX } from "../shared/rxfp1.js";
 import { isRxfp1Body, loadRxfp1Corpus } from "./rxfp1Corpus.js";
 import { rxfp1DocumentIds } from "./library.js";
@@ -386,11 +386,8 @@ export interface CorpusQueryResult {
   topK: number;
   // 1論文あたりの上限（0 = 上限なし）
   perPaper: number;
-  answer: string;
-  model: string;
   sources: CorpusSource[];
   searchNotes?: string[];
-  extractOnly?: boolean;
   searchMode?: "hybrid" | "keyword";
   contextWindow?: number;
 }
@@ -422,10 +419,6 @@ function normalizeGroups(value: unknown): SectionGroup[] {
   return ALL_GROUPS.filter((g) => value.includes(g));
 }
 
-function sectionPath(source: CorpusSource): string {
-  return source.subsection ? `${source.section} > ${source.subsection}` : source.section;
-}
-
 // 回答中の [S3] / [S2, S7] を拾う。
 export function citedPassages(answer: string): Set<number> {
   const cited = new Set<number>();
@@ -433,90 +426,6 @@ export function citedPassages(answer: string): Set<number> {
     for (const n of group.match(/\d+/g) ?? []) cited.add(Number(n));
   }
   return cited;
-}
-
-async function synthesize(enQuery: string, sources: CorpusSource[]) {
-  if (!sources.length) return { text: "No relevant passages were found in the selected papers.", model: MODELS.llm };
-  const context = sources
-    .map((s) => {
-      // 原著か総説かを渡し、総説の記述（二次情報）と原著の結果を区別して書けるようにする。
-      const meta = [
-        s.articleType && `${MAIN_ARTICLE_TYPE_LABEL[s.articleType]} article`,
-        s.authors.split(",")[0]?.trim() && `${s.authors.split(",")[0].trim()} et al.`,
-        s.year,
-        s.journal,
-      ]
-        .filter(Boolean)
-        .join(", ");
-      return [
-        `[S${s.n}] ${s.label} — ${s.title}${meta ? ` (${meta})` : ""}`,
-        `Section: ${sectionPath(s)} (${s.sectionGroup}), paragraph ${s.paragraphIndex}/${s.totalParagraphs}`,
-        s.text,
-      ].join("\n");
-    })
-    .join("\n\n---\n\n");
-
-  const system = [
-    "You are a biomedical research assistant answering from passages drawn from several research articles.",
-    "Use only the provided passages; do not add outside knowledge.",
-    "After each statement, cite the supporting passages by their identifiers in square brackets, e.g. [S3] or [S2, S7].",
-    "Use only S-identifiers for citations; numeric brackets inside passages are the articles' own references and must not be used as citations.",
-    "Attribute findings to their paper by its label (e.g. Li2026) when comparing studies, and point out where papers agree, disagree, or report different numbers.",
-    "Each passage header says whether its paper is an original article or a review; when a statement rests on a review, say so, since reviews summarize other studies rather than report new data.",
-    "If the passages do not contain enough information, say so clearly.",
-    "Always answer in English, regardless of the language of the user's query.",
-  ].join(" ");
-
-  return generateAnswer(system, `Passages:\n\n${context}\n\nQuestion: ${enQuery}`);
-}
-
-export async function runCorpusQuery(
-  articleIds: unknown,
-  originalQuery: string,
-  opts: CorpusQueryOptions = {},
-  services: {
-    synthesize?: typeof synthesize;
-    rxfp1QueryVectors?: typeof rxfp1QueryVectors;
-    embedQuery?: (text: string) => Promise<number[]>;
-  } = {},
-): Promise<CorpusQueryResult> {
-  const topK = Math.max(1, Math.min(40, Number(opts.topK ?? 10) || 10));
-  const perPaper = Math.max(0, Math.min(40, Number(opts.perPaper ?? 0) || 0));
-  const articleTypes = normalizeArticleTypes(opts.articleTypes);
-  const sectionGroups = normalizeGroups(opts.sectionGroups);
-
-  const shouldTranslate = opts.translate ?? hasJapanese(originalQuery);
-  const enQuery = shouldTranslate ? await translateToEnglish(originalQuery) : originalQuery;
-  const { papers, skipped, sources, perPaperCount, searchNotes } = await retrieveCorpusSources(
-    articleIds,
-    enQuery,
-    { topK, perPaper, articleTypes, sectionGroups },
-    services,
-  );
-
-  const runSynthesize = services.synthesize ?? synthesize;
-  const { text: answer, model } = await runSynthesize(enQuery, sources);
-  const cited = citedPassages(answer);
-  for (const source of sources) source.cited = cited.has(source.n);
-  for (const [p, count] of perPaperCount) papers[p].hits = count;
-
-  return {
-    scope: "corpus",
-    scopeLabel: String(opts.scopeLabel ?? "").replace(/\s+/g, " ").trim().slice(0, 200),
-    articleIds: papers.map((p) => p.id),
-    papers,
-    skipped,
-    originalQuery,
-    enQuery,
-    articleTypes,
-    sectionGroups,
-    topK,
-    perPaper,
-    answer,
-    model,
-    sources,
-    ...(searchNotes.length ? { searchNotes } : {}),
-  };
 }
 
 export interface CorpusRetrieval {
@@ -529,7 +438,7 @@ export interface CorpusRetrieval {
 }
 
 // 論文を読み込み、searchQuery で段落を引いて top-K を CorpusSource にする（回答は作らない）。
-// 通常の RAG は英訳したクエリで、音声の速答（quickAnswer.ts）は日本語のまま呼ぶ。
+// 音声の速答（quickAnswer.ts）が使う。RAG 画面は extractCorpusPassages を使う。
 export async function retrieveCorpusSources(
   articleIds: unknown,
   searchQuery: string,
@@ -648,8 +557,9 @@ export interface ExtractServices {
   translateToEnglish?: typeof translateToEnglish;
 }
 
-// 回答生成 LLM を一切呼ばずに、キャッシュ済みベクトル＋BM25 キーワードのハイブリッド（またはキーワード単体）で
-// 該当段落だけを抽出する。外部の定額制 LLM へコピペして使う用途向け。
+// RAG 画面の検索。キャッシュ済みベクトル＋BM25 キーワードのハイブリッド（またはキーワード単体）で該当段落だけを抽出する。
+// 回答は作らない。段落を md にしてブラウザの LLM（Monica など）へ貼り付けて得る。API を使うのは日本語の質問の英訳だけ
+// （EMBED_PROVIDER=openai と RXFP1 では、質問の埋め込みにも OpenAI を使う）。
 export async function extractCorpusPassages(
   articleIds: unknown,
   originalQuery: string,
@@ -669,7 +579,8 @@ export async function extractCorpusPassages(
   if (!papers.length) throw new Error(`No searchable papers: ${skipped.map((s) => `${s.id} (${s.error})`).join(", ")}`);
 
   const searchNotes = [...(rxfp1?.notes ?? [])];
-  const shouldTranslate = opts.translate ?? hasJapanese(originalQuery);
+  // 英語の質問は訳す必要がないので、翻訳 API を呼ばない。
+  const shouldTranslate = opts.translate !== false && hasJapanese(originalQuery);
   let enQuery = originalQuery;
   if (shouldTranslate) {
     try {
@@ -741,7 +652,7 @@ export async function extractCorpusPassages(
     let queryVec: number[] | null = null;
     if (available.length) {
       try {
-        const embed = services.embedQuery ?? ((q: string) => embedCorpusQuery(q, "search"));
+        const embed = services.embedQuery ?? ((q: string) => embedCorpusQuery(q, "qa"));
         queryVec = await embed(enQuery);
       } catch {
         searchNotes.push("Query embedding unavailable; fell back to keyword search.");
@@ -830,10 +741,7 @@ export async function extractCorpusPassages(
     sectionGroups,
     topK,
     perPaper,
-    answer: "",
-    model: "",
     sources,
-    extractOnly: true,
     searchMode: mode,
     contextWindow,
     ...(searchNotes.length ? { searchNotes } : {}),

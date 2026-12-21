@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { rankByBM25 } from "./passageRanking.js";
 import { extractCorpusPassages } from "./corpusRag.js";
+import { sessionMarkdown } from "./sessionMarkdown.js";
 import { estimateTokens, formatCopyContext } from "../client/copyContext.js";
 import type { CorpusQueryResult } from "../client/types.js";
 
@@ -31,10 +32,7 @@ test("extractCorpusPassages runs keyword-only and hybrid fallback on Mikita2014 
     '"Direct Boil-LAMP" swab',
     { mode: "keyword", topK: 5, perPaper: 5, translate: false, contextWindow: 1, scopeLabel: "Folder: general" },
   );
-  assert.equal(kw.extractOnly, true);
   assert.equal(kw.searchMode, "keyword");
-  assert.equal(kw.answer, "");
-  assert.equal(kw.model, "");
   assert.ok(kw.sources.length >= 1);
   assert.equal(kw.sources[0].ranking, "text_match");
 
@@ -49,8 +47,6 @@ test("extractCorpusPassages runs keyword-only and hybrid fallback on Mikita2014 
       },
     },
   );
-  assert.equal(fallback.extractOnly, true);
-  assert.equal(fallback.answer, "");
   assert.ok(fallback.sources.length >= 1);
   assert.ok(fallback.sources.some((s) => /PURE/i.test(s.text)));
 });
@@ -67,9 +63,6 @@ test("formatCopyContext formats selected passages with AuthorYear Section tags a
     sectionGroups: [],
     topK: 15,
     perPaper: 3,
-    answer: "",
-    model: "",
-    extractOnly: true,
     searchMode: "hybrid",
     sources: [
       {
@@ -119,18 +112,54 @@ test("formatCopyContext formats selected passages with AuthorYear Section tags a
   };
 
   const withPrompt = formatCopyContext(sample, new Set([1]), { includePrompt: true });
-  assert.match(withPrompt, /Question: 血液混入の影響は？/);
+  assert.match(withPrompt, /## Question\n\n血液混入の影響は？/);
   assert.match(withPrompt, /Search query \(EN\): Effect of blood contamination/);
   assert.match(withPrompt, /\[AuthorYear Section\]/);
-  assert.match(withPrompt, /\[Mikita2014 Results\] — The Direct Boil-LAMP method \(Original article, Kei Mikita et al\., 2014/);
+  assert.match(withPrompt, /^### \[Mikita2014 Results\] — The Direct Boil-LAMP method \(Original article, Kei Mikita et al\., 2014/m);
   assert.match(withPrompt, /\[Previous ¶\] Undiluted blood inhibited the reaction\./);
   assert.match(withPrompt, /\[Matched ¶\] PURE kit purification restored sensitivity\./);
   assert.doesNotMatch(withPrompt, /\[Mikita2014 Discussion\]/);
   assert.doesNotMatch(withPrompt, /\[S1\]/);
 
   const passagesOnly = formatCopyContext(sample, new Set([2]), { includePrompt: false });
-  assert.doesNotMatch(passagesOnly, /Question:/);
-  assert.match(passagesOnly, /\[Mikita2014 Discussion\] — The Direct Boil-LAMP method/);
+  assert.doesNotMatch(passagesOnly, /## Question/);
+  assert.match(passagesOnly, /^### \[Mikita2014 Discussion\] — The Direct Boil-LAMP method/m);
 
   assert.ok(estimateTokens(withPrompt) > 100);
+});
+
+test("extractCorpusPassages translates Japanese questions only", async () => {
+  const asked: string[] = [];
+  const services = {
+    translateToEnglish: async (text: string) => {
+      asked.push(text);
+      return "Direct Boil-LAMP swab";
+    },
+  };
+  const options = { mode: "keyword" as const, topK: 3, translate: true };
+  const en = await extractCorpusPassages(["Mikita2014"], "Direct Boil-LAMP swab", options, services);
+  assert.deepEqual(asked, []);
+  assert.equal(en.enQuery, "Direct Boil-LAMP swab");
+
+  const ja = await extractCorpusPassages(["Mikita2014"], "スワブの検出感度は？", options, services);
+  assert.deepEqual(asked, ["スワブの検出感度は？"]);
+  assert.equal(ja.enQuery, "Direct Boil-LAMP swab");
+
+  await extractCorpusPassages(["Mikita2014"], "スワブ LAMP", { ...options, translate: false }, services);
+  assert.equal(asked.length, 1);
+});
+
+test("the Obsidian record holds the question and passages, without an answer section", async () => {
+  const result = await extractCorpusPassages(
+    ["Mikita2014"], '"Direct Boil-LAMP" swab', { mode: "keyword", topK: 5, perPaper: 5, contextWindow: 1, scopeLabel: "Folder: general" },
+  );
+  const source = result.sources.find((s) => s.beforeText || s.afterText);
+  assert.ok(source);
+  const md = sessionMarkdown({ ...result, sources: [source] }, new Date(2026, 11, 21, 9, 5));
+  assert.match(md, /^---\n\n## Q: "Direct Boil-LAMP" swab\n/);
+  assert.match(md, /\*Date: 2026-12-21 09:05\*/);
+  assert.match(md, /\*Scope: Folder: general\*/);
+  assert.match(md, /### Passages \(1\)/);
+  assert.ok(md.includes(`[Matched ¶] ${source.text}`));
+  assert.doesNotMatch(md, /### Answer|\*Model:/);
 });
