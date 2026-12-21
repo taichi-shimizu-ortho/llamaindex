@@ -19,7 +19,7 @@ const { PATHS } = await import("./config.js");
 const { loadLegacyRxfp1Corpus, loadRxfp1Corpus, parseRxfp1Markdown } = await import("./rxfp1Corpus.js");
 const { loadRxfp1Index, rxfp1PassageKey, rxfp1VectorPassages, saveRxfp1PaperVectors } = await import("./rxfp1Index.js");
 const { harvestArticle, listArticleSets } = await import("./articleHarvester.js");
-const { prepareCorpus, runCorpusQuery } = await import("./corpusRag.js");
+const { extractCorpusPassages, prepareCorpus } = await import("./corpusRag.js");
 const { loadLiterature, retrieveLiterature } = await import("./literatureEvidence.js");
 const { writeLibrary } = await import("./library.js");
 
@@ -141,11 +141,10 @@ test("uses exact TypeScript vectors and finds current passages with text matchin
   assert.equal(prep.totalParagraphs, 2);
   assert(prep.papers.some((paper) => paper.id === importedId));
   const query = "capsular fibrosis improved";
-  const result = await runCorpusQuery([articleId, noteId], query, {
+  const result = await extractCorpusPassages([articleId, noteId], query, {
     translate: false, topK: 2, sectionGroups: ["results"],
   }, {
     rxfp1QueryVectors: async () => new Map([[query, Float32Array.from(axis)]]),
-    synthesize: async () => ({ model: "fixture", text: "Fixture [S1]" }),
   });
   assert(result.sources.some((s) => s.ranking === "legacy_vector" && s.text === original));
   assert(result.sources.some((s) => s.ranking === "text_match" && s.text === markdownText));

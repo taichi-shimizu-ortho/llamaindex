@@ -51,7 +51,7 @@ export interface ImportRequest {
   limit?: number;
 }
 
-export interface CorpusQueryRequest {
+export interface CorpusExtractRequest {
   articleIds: string[];
   scopeLabel: string;
   query: string;
@@ -60,9 +60,6 @@ export interface CorpusQueryRequest {
   articleTypes?: MainArticleType[];
   sectionGroups: SectionGroup[];
   translate: boolean;
-}
-
-export interface CorpusExtractRequest extends CorpusQueryRequest {
   mode: "hybrid" | "keyword";
   contextWindow: 0 | 1;
 }
@@ -97,7 +94,6 @@ export const api = {
 
   // 選んだ論文の埋め込みを先に用意する（キャッシュ済みならすぐ返る）。
   corpusPrepare: (articleIds: string[]) => postJson<CorpusPrepareResult>("/api/corpus/prepare", { articleIds }),
-  corpusQuery: (body: CorpusQueryRequest) => postJson<CorpusQueryResult>("/api/corpus/query", body),
   corpusExtract: (body: CorpusExtractRequest) => postJson<CorpusQueryResult>("/api/corpus/extract", body),
 
   // 録音をそのまま送って日本語で文字起こしする。terms は音声認識に渡す用語のヒント。
@@ -151,7 +147,7 @@ export const api = {
     postJson<ManuscriptReviewResult>("/api/manuscript/review", { manuscript, mode, scope, locations, collection }),
   saveManuscriptReview: (markdown: string) => postJson<{ file: string }>("/api/manuscript/save", { markdown }),
 
-  saveSession: (result: unknown) =>
+  saveSession: (result: CorpusQueryResult) =>
     postJson<{ file?: string }>("/api/session/save", { result }),
 };
 

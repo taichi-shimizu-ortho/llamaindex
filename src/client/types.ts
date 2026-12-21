@@ -187,11 +187,8 @@ export interface CorpusQueryResult {
   sectionGroups: SectionGroup[];
   topK: number;
   perPaper: number;
-  answer: string;
-  model: string;
   sources: CorpusSource[];
   searchNotes?: string[];
-  extractOnly?: boolean;
   searchMode?: "hybrid" | "keyword";
   contextWindow?: number;
 }

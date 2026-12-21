@@ -1,7 +1,7 @@
 # Corpus RAG
 
 論文ページのHTMLを主論文JSON（＋参考文献JSON）として取り込み、フォルダ／Zoteroコレクションで整理した
-**複数の論文（10〜30本を想定）をまとめて段落単位で検索し、Claude に根拠付きで答えさせる**ローカルWebアプリ。
+**複数の論文（10〜30本を想定）をまとめて段落単位で検索し、ブラウザの LLM に貼り付ける根拠付きプロンプトを作る**ローカルWebアプリ。
 
 単一論文の Q&A はここではやらない。1本なら今の LLM に全文を渡すほうが確実なので、50_article-json 側の全文検索に任せている。
 RAG を使うのは、本数が多く全文をそのまま渡せないときだけ、という切り分け。
@@ -219,7 +219,8 @@ Zotero側には一切書き込まない。
 
 ### 2. RAG（複数論文の横断検索）
 
-Documents で選んだフォルダ（または手動で選んだ論文）の本文を段落単位で横断検索し、上位の段落だけを Claude に渡して回答させる。
+Documents で選んだフォルダ（または手動で選んだ論文）の本文を段落単位で横断検索し、上位の段落を質問と一緒に md としてコピーする。
+回答は、それをブラウザの LLM（Monica など）のテキストボックスに貼り付けて得る。RAG 画面では回答生成の API を呼ばない。
 画面上部と保存する md の各回に、対象のスコープ（例 `Folder: Rxfp1 / Clinical (with subfolders)` / `Custom selection`）を出す。
 
 - **索引に入れるもの**: 本文・図の legend・表だけ。abstract と参照文献は入れない（本文が無い論文は検索対象から外れる）。
@@ -231,14 +232,16 @@ Documents で選んだフォルダ（または手動で選んだ論文）の本�
 - **引用ラベル**: 論文JSONのID（取り込み時の連番 `-2` などを落としたもの。例 `Li2026`）。同名があれば `Li2026a` / `Li2026b`。
 - **節の種類**: Intro / Methods / Results / Discussion / Conclusion / Figures / Tables / Other に揃える。
   取り込み元によって type が `body` や `other` のときは見出しから推定する。`Sections` チップで絞り込める。
-- **Top-K / Per paper**: 回答に渡す段落数と、1論文から取る上限（0 = 上限なし）。1本の論文が上位を独占しないよう既定は 3。
-- **回答**: Claude は根拠段落を `[S3]` / `[S2, S7]` で引用する。画面では論文ラベルのチップになり、ホバーで節・段落、クリックで該当段落へ飛ぶ。
-  論文間で結果が違うときは論文ラベルを添えて比べ、総説に拠る記述はそう断るよう指示している。
+- **Top-K / Per paper**: LLM に渡す段落数と、1論文から取る上限（0 = 上限なし）。1本の論文が上位を独占しないよう既定は 3。
+- **コピー**: `Find passages`（Ctrl/⌘+Enter）で段落を探し、`Copy prompt + passages` で指示・質問・選んだ段落をコピーする。`Passages only` は段落だけ（続けて質問するとき用）。
+  指示文では、根拠段落を `[S3]` / `[S2, S7]` で引用し、論文間で結果が違うときは論文ラベルを添えて比べ、総説に拠る記述はそう断るよう求めている。
+- **日本語の質問**: `JA→EN` をオンにすると、日本語の質問だけを OpenAI API で英訳してから検索する。本文が英語なので、日本語のままだとキーワード検索（BM25）がほとんど当たらない。
+  英語の質問では API を呼ばない。翻訳に失敗したときは、その旨を表示して元の質問で検索する。
 - **埋め込みと検索**: 既定はローカルの **EmbeddingGemma for Biomedicine**（`embeddinggemma-biomed-Q8_0`, 768次元）＋ Okapi BM25 の RRF ハイブリッド検索。
   論文ごとにディスクキャッシュする（`embeddings_cache/corpus-embeddinggemma-biomed/<id>.json`、OpenAI 時は `embeddings_cache/corpus/<id>.json` に分離）。
   組み合わせを変えても再埋め込みせず、新規追加・更新された論文だけ差分作成する（RAG 画面を開いた時点の自動作成に加え、`npm run embed:gemma -- --folder "<フォルダ>"` / `--all` で事前追加も可能）。
   `npm run dev` は既定でローカルの `llama-server`（`npm run embed:server`）も自動起動する。OpenAI（`text-embedding-3-small`）へ戻すときは `.env` に `EMBED_PROVIDER=openai` を設定するだけ。
-- 毎回の質問と回答・根拠段落は、文献セット（フォルダ）ごとの `<Obsidian>/50_coding/llamaindex/<文献セット名>_corpus_rag.md`（例: `MSC-OXT_corpus_rag.md`）に追記する。
+- コピーした時点で、質問とコピーした段落を（回答は含めずに）文献セット（フォルダ）ごとの `<Obsidian>/50_coding/llamaindex/<文献セット名>_corpus_rag.md`（例: `MSC-OXT_corpus_rag.md`）に追記する。同じ検索結果の同じ段落を続けてコピーしても、記録は1回だけ。
 - 対象論文一覧の論文ラベルを押すとその論文の Preview を、根拠段落の `Open in paper →` を押すと Preview の該当段落（図なら該当の図）を開く。
 
 ### 3. Preview（取り込み済み論文を1本読む）
@@ -253,7 +256,7 @@ Documents の文献カードの `Preview`、または RAG の論文ラベル・�
 取り込む主論文は原著か総説のどちらか（コメンタリー・エディトリアル等はそもそも取り込まない方針）なので、PubMed の Publication Type で
 `Original` / `Review` の2つに分ける（Review / Systematic Review / Meta-Analysis を含めば Review、それ以外は Original）。
 DOI で PubMed を引き、DOI が無ければタイトルが一致するときだけ採る。結果は論文JSONに `articleType` / `pmid` / `publicationTypes` として書き込み、
-Documents のカード・Preview・RAG の論文一覧と根拠段落にバッジで出す。RAG では回答モデルにも種別を渡す。
+Documents のカード・Preview・RAG の論文一覧と根拠段落にバッジで出す。RAG のコピー用 md にも種別を入れる。
 
 - 種別は **article-ingest が取り込み時に決める**（規則も `article-ingest/classify` にある）。取り込み時に PubMed を引けなかった論文は、サーバ起動時に裏でまとめて分類する（確認済みは飛ばす）。
 - Editorial（Editorial Commentary を含む）は入れない。article-ingest 経由の取り込みは書き込む前に止まる。
@@ -268,7 +271,9 @@ Documents のカード・Preview・RAG の論文一覧と根拠段落にバッ�
 | `src/server/articleHarvester.ts` | 論文ページのHTML/JATSから主論文JSON（節・段落・図表）を作る |
 | `src/server/referenceHarvester.ts` | HTML/JATSから参考文献リストを抽出してJSON保存（PubMed 等への abstract 取得はしない） |
 | `src/server/articleClassifier.ts` | 種別（Original / Review）が未定の論文を起動時に引き直す。規則は `article-ingest/classify` |
-| `src/server/corpusRag.ts` | 複数論文の段落索引（メタデータ付き）、横断検索、Claude による引用付き回答 |
+| `src/server/corpusRag.ts` | 複数論文の段落索引（メタデータ付き）、横断検索 |
+| `src/server/sessionMarkdown.ts` | 質問と渡した段落を Obsidian に残す md |
+| `src/client/copyContext.ts` | ブラウザの LLM に貼り付ける md |
 | `src/server/embeddingStore.ts` | 埋め込みのディスクキャッシュとコサイン類似度 |
 | `src/server/server.ts` | Express API |
 | `src/server/library.ts` | フォルダ構成（共有の library.json）と Zotero 同期のアダプタ。本体は article-ingest の `library` / `zotero` で、ここは id の変換だけ |
@@ -281,7 +286,7 @@ Documents のカード・Preview・RAG の論文一覧と根拠段落にバッ�
 | `src/client/App.tsx` | 画面シェル（Documents / RAG / Preview の切り替え、データ読み込み） |
 | `src/client/LibraryScreen.tsx` | ドキュメント選択・取り込み画面（フォルダツリー、Import、文献カード） |
 | `src/client/ZoteroPanel.tsx` | Zotero同期パネル（接続状態、プレビュー、適用） |
-| `src/client/RagScreen.tsx` | 複数論文RAG画面（対象論文一覧、検索、回答、根拠段落） |
+| `src/client/RagScreen.tsx` | 複数論文RAG画面（対象論文一覧、検索、根拠段落、コピー） |
 | `src/client/PreviewScreen.tsx` | 論文1本の Preview 画面（論文の切り替え、本文、参照文献） |
 | `src/client/ArticleBrowser.tsx` | 本文・図の節単位ブラウザ（RAG の段落への位置合わせ）と参照文献の行 |
 
@@ -382,9 +387,9 @@ http://localhost:5174
 - 1Password 側は「API認証情報」カテゴリのアイテムで、鍵は `credential` フィールド。名前を変えたら `.env.1password` も直す。
 - 取り込みスクリプト（`ingest*`, `import:structured`）は API を使わないので `op` を通しません。
 
-- 回答の生成は Claude Sonnet 5.5（`claude-sonnet-5-5`、`ANTHROPIC_API_KEY`）。安全上の理由で断られたときは、サーバ側で代替モデルに回します（`fallbacks: "default"`）。
+- RAG 画面は回答を生成しない。Claude の API（`ANTHROPIC_API_KEY`）を使うのは、原稿レビュー（Manuscript、`claude-sonnet-5-5`）と音声の速答（Voice、`claude-haiku-5-5`）だけ。原稿レビューが安全上の理由で断られたときは、サーバ側で代替モデルに回します（`fallbacks: "default"`）。
 - 本文の埋め込みは、既定ではローカルの EmbeddingGemma for Biomedicine（鍵は不要）。`EMBED_PROVIDER=openai` のときだけ OpenAI の `text-embedding-3-small` を使う。JA→EN 翻訳は OpenAI（`OPENAI_API_KEY`）。
-- 使っているモデルは画面右上に表示し、回答ごとのモデルは回答欄と保存する md に残します。
+- 使っている埋め込みモデルは画面右上に表示します。原稿レビューのモデルは Manuscript 画面でだけ表示します。
 
 ## アーカイブ
 

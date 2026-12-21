@@ -6,10 +6,11 @@ import express from "express";
 import { harvestReferences, listReferenceSets, loadReferenceSet } from "./referenceHarvester.js";
 import { harvestArticle, listArticleSets, loadArticleSet, resolveArticleId, type ArticleSet } from "./articleHarvester.js";
 import { classifyArticle, classifyUncheckedArticles } from "./articleClassifier.js";
-import { extractCorpusPassages, prepareCorpus, runCorpusQuery, type CorpusQueryResult, type CorpusSource } from "./corpusRag.js";
+import { extractCorpusPassages, prepareCorpus, type CorpusQueryResult } from "./corpusRag.js";
 import { runQuickAnswer, transcribeJapanese, type QuickEvent } from "./quickAnswer.js";
 import { assignDocument, createFolder, deleteFolder, moveFolder, readLibrary, renameFolder, syncZotero, zoteroStatus } from "./library.js";
 import { MODELS, PATHS } from "./config.js";
+import { sessionMarkdown } from "./sessionMarkdown.js";
 import { activeEmbeddingInfo } from "./embeddingStore.js";
 import { CANONICAL_FIGURE_ROUTE, canonicalFiguresDir } from "./canonicalStore.js";
 import { modelLabel } from "../shared/modelLabel.js";
@@ -43,7 +44,7 @@ app.use(CANONICAL_FIGURE_ROUTE, express.static(canonicalFiguresDir(), { dotfiles
 app.get("/api/status", (_req, res) => {
   const embed = activeEmbeddingInfo();
   res.json({
-    // 回答生成は Anthropic、翻訳（および OpenAI 埋め込み時）は OpenAI なので両方の鍵を確認する。
+    // 原稿レビューと音声の速答は Anthropic、質問の英訳（および OpenAI 埋め込み時）は OpenAI なので両方の鍵を確認する。
     hasApiKey: Boolean(process.env.OPENAI_API_KEY && process.env.ANTHROPIC_API_KEY),
     missingKeys: [
       process.env.OPENAI_API_KEY ? "" : "OPENAI_API_KEY",
@@ -210,27 +211,7 @@ app.post("/api/corpus/prepare", async (req, res) => {
   }
 });
 
-app.post("/api/corpus/query", async (req, res) => {
-  const { articleIds, scopeLabel, query, topK, perPaper, articleTypes, sectionGroups, translate } = req.body ?? {};
-  if (!query) return res.status(400).json({ error: "Enter a question" });
-  try {
-    res.json(
-      await runCorpusQuery(articleIds, String(query).trim(), {
-        topK,
-        perPaper,
-        articleTypes,
-        sectionGroups,
-        translate,
-        scopeLabel,
-      }),
-    );
-  } catch (e: any) {
-    console.error(e);
-    res.status(500).json({ error: String(e?.message ?? e) });
-  }
-});
-
-// 回答生成 LLM を呼ばず、キャッシュ済みベクトル＋キーワードのハイブリッド（またはキーワード単体）で該当段落だけ抽出する。
+// RAG 画面の検索。回答生成 LLM は呼ばず、キャッシュ済みベクトル＋キーワードのハイブリッド（またはキーワード単体）で該当段落だけ抽出する。
 app.post("/api/corpus/extract", async (req, res) => {
   const { articleIds, scopeLabel, query, topK, perPaper, articleTypes, sectionGroups, translate, mode, contextWindow } = req.body ?? {};
   if (!query) return res.status(400).json({ error: "Enter a query" });
@@ -441,69 +422,7 @@ function safeFileStem(name: string): string {
   return cleaned || "Custom";
 }
 
-function formatTimestamp(d = new Date()): string {
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mi = String(d.getMinutes()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
-}
-
-function sourceMarkdown(source: CorpusSource): string {
-  const section = source.subsection ? `${source.section} > ${source.subsection}` : source.section;
-  const cite = [source.journal, source.year].filter(Boolean).join(" · ");
-  const links = [
-    source.doi ? `[DOI](https://doi.org/${source.doi})` : "",
-    source.sourceUrl ? `[Source](${source.sourceUrl})` : "",
-  ].filter(Boolean).join(" ");
-  const rankText =
-    source.ranking === "legacy_vector"
-      ? "RXFP1 vector"
-      : source.ranking === "text_match"
-        ? "Text match"
-        : source.ranking === "hybrid"
-          ? `Hybrid (RRF ${source.score.toFixed(4)})`
-          : source.ranking === "vector"
-            ? `Vector (${source.score.toFixed(4)})`
-            : `Score: ${source.score.toFixed(4)}`;
-  return [
-    `#### S${source.n}. ${source.label} — ${section}${source.cited ? " (cited)" : ""}`,
-    `- ${rankText} · Paragraph ${source.paragraphIndex}/${source.totalParagraphs} · ${source.sectionGroup}`,
-    source.title ? `- Title: ${source.title}` : "",
-    cite ? `- Journal: ${cite}` : "",
-    links ? `- Links: ${links}` : "",
-    "",
-    source.text,
-  ].filter((line) => line !== "").join("\n");
-}
-
-function resultMarkdown(result: CorpusQueryResult): string {
-  const parts = ["---", "", `## Q: ${result.originalQuery}`];
-  if (result.enQuery && result.enQuery !== result.originalQuery) parts.push("", `*EN: ${result.enQuery}*`);
-  parts.push("", `*Date: ${formatTimestamp()}*`);
-  if (result.model) {
-    const ids = String(result.model).split(/,\s*/);
-    parts.push("", `*Model: ${ids.map((id) => `${modelLabel(id)} (${id})`).join(", ")}*`);
-  }
-  const settings = [
-    `Top-K ${result.topK}`,
-    result.perPaper ? `max ${result.perPaper}/paper` : "",
-    result.articleTypes?.length ? `articles: ${result.articleTypes.join(", ")}` : "",
-    result.sectionGroups?.length ? `sections: ${result.sectionGroups.join(", ")}` : "",
-  ].filter(Boolean).join(" · ");
-  if (result.scopeLabel) parts.push("", `*Scope: ${result.scopeLabel}*`);
-  for (const note of result.searchNotes ?? []) parts.push("", note);
-  parts.push("", `*Papers (${result.papers.length}): ${result.papers.map((p) => p.label).join(", ")} — ${settings}*`);
-  parts.push("", "### Answer", "", result.answer || "");
-  if (result.sources.length) {
-    parts.push("", `### Sources (${result.sources.length})`, "", result.sources.map(sourceMarkdown).join("\n\n"));
-  }
-  parts.push("");
-  return parts.join("\n");
-}
-
-// 文献セット（MSC-OXT などのフォルダ単位）ごとに 1つの md へ Q&A を追記する。
+// 文献セット（MSC-OXT などのフォルダ単位）ごとに 1つの md へ、質問と LLM に渡した段落を追記する（回答は残さない）。
 app.post("/api/session/save", (req, res) => {
   const { result } = req.body ?? {};
   if (!result) return res.status(400).json({ error: "No search result to save" });
@@ -515,7 +434,7 @@ app.post("/api/session/save", (req, res) => {
     if (!fs.existsSync(file)) {
       fs.writeFileSync(file, `# Corpus RAG: ${setName}\n\n`, "utf-8");
     }
-    fs.appendFileSync(file, resultMarkdown(result), "utf-8");
+    fs.appendFileSync(file, sessionMarkdown(result), "utf-8");
     res.json({ ok: true, file });
   } catch (e: any) {
     res.status(500).json({ error: String(e?.message ?? e) });
@@ -537,7 +456,7 @@ app.listen(PORT, () => {
   const embed = activeEmbeddingInfo();
   console.log(`[server] http://localhost:${PORT}`);
   const missing = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"].filter((key) => !process.env[key]);
-  console.log(`[server] answer model: ${modelLabel(MODELS.llm)} (${MODELS.llm})`);
+  console.log(`[server] manuscript review model: ${modelLabel(MODELS.llm)} (${MODELS.llm})`);
   console.log(`[server] embed model: ${embed.label} (${embed.model}, cache: ${embed.namespace})`);
   console.log(`[server] api ready: ${missing.length ? `missing ${missing.join(", ")}` : "with OPENAI_API_KEY and ANTHROPIC_API_KEY"}`);
   // 分類前に取り込んだ論文を、起動のたびに裏で分類しておく（済んだものは飛ばす）。
