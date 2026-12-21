@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { matchingReferenceSet } from "../client/documents.js";
+import type { ReferenceSetSummary } from "../client/types.js";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "canonical-store-test-"));
 process.env.OBSIDIAN_DIR = root;
@@ -12,7 +14,7 @@ after(() => fs.rmSync(root, { recursive: true, force: true }));
 const { PATHS } = await import("./config.js");
 const { articleIdForDoi, articleSetSourcePath, listArticleSets, loadArticleSet, resolveArticleId } = await import("./articleHarvester.js");
 const { loadReferenceSet } = await import("./referenceHarvester.js");
-const { writeCanonicalClassification, canonicalEntries } = await import("./canonicalStore.js");
+const { writeClassification } = await import("article-ingest/classify");
 
 const canonicalDir = path.join(root, "article-json", "articles");
 fs.mkdirSync(canonicalDir, { recursive: true });
@@ -100,11 +102,10 @@ test("manuscript review reports an unreadable reference file and keeps the other
   assert.ok(abstractSources.some((source) => source.pmid === "123"));
 });
 
-test("classification writes only classification and meta.pmid into the canonical JSON", () => {
+test("a type written by article-ingest shows up in the projected article", () => {
   const file = path.join(canonicalDir, "10-1-smith.json");
   const before = JSON.parse(fs.readFileSync(file, "utf8"));
-  const entry = canonicalEntries().find((e) => e.canonicalId === "10-1-smith")!;
-  writeCanonicalClassification(entry, { articleType: "review", source: "pubmed", publicationTypes: ["Review"], checkedAt: "2026-11-27T01:00:00.000Z" }, "999");
+  writeClassification("10-1-smith", { articleType: "review", source: "pubmed", publicationTypes: ["Review"], checkedAt: "2026-11-27T01:00:00.000Z" }, "999");
   const after = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.deepEqual(after.classification, { articleType: "review", source: "pubmed", publicationTypes: ["Review"], checkedAt: "2026-11-27T01:00:00.000Z" });
   assert.equal(after.meta.pmid, "999");
@@ -115,4 +116,25 @@ test("classification writes only classification and meta.pmid into the canonical
   const smith = loadArticleSet("Smith2025");
   assert.equal(smith.articleType, "review");
   assert.equal(smith.pubmedCheckedAt, "2026-11-27T01:00:00.000Z");
+});
+
+test("a paper without a citation key is identified by its canonical id and labelled from author and year", () => {
+  const file = path.join(canonicalDir, "10-1177-0363546518794664.json");
+  const smith = JSON.parse(fs.readFileSync(path.join(canonicalDir, "10-1-smith.json"), "utf8"));
+  delete smith.aliases;
+  smith.id = "10-1177-0363546518794664";
+  smith.meta = { ...smith.meta, doi: "10.1177/0363546518794664", year: "2018", authors: [{ surname: "Della Morte", givenNames: "Elena", full: "Elena Della Morte", affiliations: [], corresponding: false }] };
+  fs.writeFileSync(file, JSON.stringify(smith));
+  try {
+    const summary = listArticleSets().find((set) => set.canonicalId === smith.id)!;
+    assert.equal(summary.id, smith.id);
+    assert.equal(summary.authorYear, "DellaMorte2018");
+    // 数字で終わる正本 id どうしを「連番違いの同じ論文」とみなさない
+    const refs = [{ id: "10-1177-23259671221094615", createdAt: "2026-02-01" }, { id: smith.id, createdAt: "2026-01-01" }] as ReferenceSetSummary[];
+    assert.equal(matchingReferenceSet(smith.id, refs)?.id, smith.id);
+    assert.equal(matchingReferenceSet(smith.id, refs.slice(0, 1)), undefined);
+    assert.equal(matchingReferenceSet("Li2026-2", [{ id: "Li2026", createdAt: "" }] as ReferenceSetSummary[])?.id, "Li2026");
+  } finally {
+    fs.rmSync(file);
+  }
 });

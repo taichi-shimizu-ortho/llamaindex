@@ -1,15 +1,23 @@
 // 主論文JSON（ドキュメント）と参照文献JSONの対応付け、表示用の整形。
 import type { ArticleSetSummary, LibraryFolder, LibraryState, ReferenceSetSummary } from "./types.js";
 
+// 一覧や見出しに出す短い名前。正本から読む論文は著者と年から作った名前、無ければ id。
+export function shortName(set: { id: string; authorYear?: string }): string {
+  return set.authorYear ?? set.id;
+}
+
 // 取り込み時に付く連番サフィックス（-2 など）を落として同一論文を突き合わせる。
+// AuthorYear の id だけが対象。DOI 由来の id は「-<数字>」で終わるのが普通なので、落とすと別の論文と混ざる。
 export function datasetBaseId(id: string): string {
-  return id.replace(/-\d+$/, "");
+  return id.replace(/^(.*[A-Za-z]\d{4})-\d{1,2}$/, "$1");
 }
 
 export function matchingReferenceSet(
   articleId: string,
   summaries: ReferenceSetSummary[],
 ): ReferenceSetSummary | undefined {
+  const exact = summaries.find((set) => set.id === articleId);
+  if (exact) return exact;
   const baseId = datasetBaseId(articleId);
   return summaries
     .filter((set) => datasetBaseId(set.id) === baseId)

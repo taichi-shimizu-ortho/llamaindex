@@ -11,8 +11,20 @@ RAG を使うのは、本数が多く全文をそのまま渡せないときだ�
 
 ## 想定ワークフロー
 
-**主経路は CLI（MHTML）**。出版社サイトで論文を開き MHTML で保存 → `npm run ingest` で Zotero 登録と JSON 化までまとめて行う。
-詳しくは下の「CLI取り込み（MHTML）」。以下のブックマークレット経路も引き続き使える。
+**取り込みの入口は article-ingest**（2026-12-21〜）。`../article-ingest` で
+`npm run ingest -- <file.xml|file.mhtml> ... -c "<コレクション>"` を実行すると、正本 JSON・図・種別・Zotero への登録・フォルダまでそろい、
+このアプリの Documents と RAG にそのまま出る。下の CLI とブックマークレットは、article-ingest が扱えない出版社のために残している。
+
+### 論文の識別と表示名
+
+- 識別は**正本 id（DOI 由来、例 `10-3390-ijms25052851`）**で行う。新しい論文に引用キー（AuthorYear）は付けない。
+- 一覧・Preview・RAG の引用ラベルに出る `Xiao2021` は、正本の著者と年から毎回作る表示名（`authorYear`）。保存も、鍵としての利用もしない。
+  RAG で同じ名前が並ぶときは、これまでどおりラベル側で区別を付ける。
+- 引用キーを `aliases` に持つ既存の論文は、これまでどおりその名前が id になる。埋め込みキャッシュ・`reference_sets/`・選択・保存したノートが
+  その名前で残っているので、別名は消さない。
+- PDF は要らない（取り込みにも Zotero にも使わない）。
+
+### ブックマークレットでの取り込み
 
 1. 制限付き論文をログイン済みブラウザで開く。
 2. Web UIの `ORS Import` ブックマークレットをChromeのブックマークバーに登録する。
@@ -47,7 +59,7 @@ npm run ingest -- -c general --doi 10.1177/03635465261479923
 
 1. MHTML から本体の HTML と元URL・DOI を読む。
 2. MHTML を `<Obsidian>/50_coding/llamaindex/mhtml/<DOI>.mhtml` へ**移動**して原本として保持する（主論文JSONの `sourceMhtml` にパスを残す）。
-3. Zotero に DOI で登録し、指定コレクションに入れる（doi.org の書誌 → Zotero コネクタ）。
+3. Zotero に DOI で登録し、指定コレクションに入れる（doi.org の書誌 → `article-ingest/zoteroAdd`）。
    **同じ DOI が既に Zotero にあれば登録しない**。そのアイテムが指定コレクションに入っていなければ警告だけ出す（既存アイテムのコレクションは Zotero で手で変える）。
 4. 主論文JSON・参考文献JSONを作り（Import 画面と同じパーサ）、PubMed で Original / Review に分類する。
 
@@ -57,7 +69,7 @@ Zotero に書き込むのは CLI（`ingest` と `ingest:offline`）だけで、W
 ### 出版社別オフライン変換（`ingest:offline`）
 
 Wiley・SAGE・ScienceDirect などは、出版社ごとの規則で HTML を読むオフライン変換のほうが表・図・節の構造が正確。
-論文IDにはファイル名（`Habib2018.mhtml` なら `Habib2018`）か `--id` の値を使う。出版社は保存元URLで自動判定し、DOI・タイトル・著者はページから読む。
+ファイル名（`Habib2018.mhtml` なら `Habib2018`）か `--id` の値は、図と MHTML の保管名に使う（`article_sets/` に書く論文では論文IDにもなる）。出版社は保存元URLで自動判定し、DOI・タイトル・著者はページから読む。
 
 ```bash
 npm run ingest:offline -- -c "postless traction" --dry-run ~/Downloads/Habib2018.mhtml
@@ -71,12 +83,12 @@ npm run ingest:offline -- -c "postless traction" ~/Downloads/Habib2018.mhtml
 | `--id <ID>` | ファイル1本を指定し、Chromeの保存名のまま取り込む。 |
 | `--copy` | ダウンロード原本を保持し、出版社別フォルダへコピーする。 |
 | `--dry-run` | 変換だけ行い、段落・図・表・参考文献の数、警告、書き込み先を表示する（何も書かない） |
-| `--replace` | 取り込み済みのIDを上書きする（前の JSON は `backups/` に退避） |
+| `--replace` | 取り込み済み（同じ DOI）の論文を上書きする（前の JSON は `backups/` に退避） |
 | `--figure-dir <dir>` | 手で保存した図の置き場所（既定は Downloads） |
 | `--no-zotero` | Zotero に触れない（フォルダは未分類のまま） |
 
 - 対応ホスト: `onlinelibrary.wiley.com`（Arthroscopy 系などサブドメインも）、`journals.sagepub.com`、`sciencedirect.com`、`mdpi.com`、`frontiersin.org`、`academic.oup.com`、`iopscience.iop.org`、`boneandjoint.org.uk`、`dovepress.com`、`pmc.ncbi.nlm.nih.gov`（PMCの公開本文ページ）。
-- **これらの出版社は article-ingest 経由で取り込む（2026-11-28〜）。** `../article-ingest/src/tools/importMhtml.py`（標準ライブラリだけの Python）が MHTML を JATS にし、`npm run build` で正本 `<DATA_HOME>/articles/<DOI由来id>.json` を作る。論文IDは正本の `aliases` の先頭に入り、一覧・Preview・RAG はその ID のまま正本から読む。`article_sets/` には書かない（同じ DOI の旧 JSON があっても消さず、読まない）。
+- **これらの出版社は article-ingest 経由で取り込む（2026-11-28〜）。** `../article-ingest/src/tools/importMhtml.py`（標準ライブラリだけの Python）が MHTML を JATS にし、`npm run build` で正本 `<DATA_HOME>/articles/<DOI由来id>.json` を作る。引用キーは付けず（2026-12-21〜）、一覧・Preview・RAG は正本 id で読む。`article_sets/` には書かない（同じ DOI の旧 JSON があっても消さず、読まない）。
 - それ以外の出版社と `--legacy` を付けたときは、今までどおり `scripts/convert-local-mhtml.py`（`.venv` の Python。依存は `scripts/offline-mhtml-requirements.txt`）で `article_sets/` に書く。
 - MHTML が `mhtml/` の外にあれば `mhtml/<出版社>/<ID>.mhtml` へ保存する。既定は移動で、`--copy` を付けるとコピーする。`mhtml/` 配下であれば元の位置を使う。article-ingest も `<DATA_HOME>/raw/<id>.mhtml` に写しを持つ。
 - Wiley の MHTML には図の画像が入っていないことが多い。警告に出る URL をブラウザで開き、`<ID>_fig<N>.jpg` の名前で Downloads に保存して `--replace` で取り込み直す。既存の `raw_html/<ID>_figures/Figure_<N>.*` も再利用する。
@@ -128,9 +140,9 @@ Bryant 1975のスキャンは、ページ範囲を確認済みのプロファイ
 npm run ingest:pdf -- --profile scripts/pdf-profiles/bryant1975.json --folder RXFP1 "<BryantのPDF>"
 ```
 
-PDF 取り込みも正本 `<DATA_HOME>/articles/` に書く（2026-12-01〜）。`convert-local-pdf.py` の出力から、base64 で埋め込まれた図の画像を `<ID>_fig<N>.png` に取り出し、article-ingest の `import-json`（最小限の JATS）→ build で正本を作る。図の画像は `<DATA_HOME>/figures/<正本id>/` に置き、論文IDを `aliases` の先頭に、プロファイルの分類（`articleTypeSource: "manual"`）を `classification` に入れる。DOI の無い論文は論文IDがそのまま正本の id になる。元の PDF は `pdf/<ID>.pdf` に保管する。
+PDF 取り込みも正本 `<DATA_HOME>/articles/` に書く（2026-12-01〜）。`convert-local-pdf.py` の出力から、base64 で埋め込まれた図の画像を `<ID>_fig<N>.png` に取り出し、article-ingest の `import-json`（最小限の JATS）→ build で正本を作る。図の画像は `<DATA_HOME>/figures/<正本id>/` に置き、プロファイルの分類（`articleTypeSource: "manual"`）を `classification` に入れる（引用キーは付けない）。DOI の無い論文はプロファイルの ID がそのまま正本の id になる。元の PDF は `pdf/<ID>.pdf` に保管する。
 
-- 同じ論文が正本にあれば止まる。プロファイルを直して取り込み直すときは `--replace` を付ける（別名・分類は引き継ぐ）。同じ DOI が別の論文IDで入っているとき、論文IDが別の論文の別名になっているときは、`--replace` でも止まる。
+- 同じ論文が正本にあれば止まる。プロファイルを直して取り込み直すときは `--replace` を付ける（別名・分類は引き継ぐ）。
 - `--dry-run` は変換と `import-json --dry-run` だけを行い、作るか作り直すか・段落数・文献数・図の画像の数を表示する。
 - `ARTICLE_JSON_DATA_HOME=<箱のコピー>` を付けると、共有の箱に書かずに試せる（フォルダの割り当てもコピー側の `library.json` に書く）。
 
@@ -241,7 +253,8 @@ Documents の文献カードの `Preview`、または RAG の論文ラベル・�
 DOI で PubMed を引き、DOI が無ければタイトルが一致するときだけ採る。結果は論文JSONに `articleType` / `pmid` / `publicationTypes` として書き込み、
 Documents のカード・Preview・RAG の論文一覧と根拠段落にバッジで出す。RAG では回答モデルにも種別を渡す。
 
-- 取り込み時に分類する。分類前に取り込んだ論文は、サーバ起動時に裏でまとめて分類する（確認済みは飛ばす）。
+- 種別は **article-ingest が取り込み時に決める**（規則も `article-ingest/classify` にある）。取り込み時に PubMed を引けなかった論文は、サーバ起動時に裏でまとめて分類する（確認済みは飛ばす）。
+- Editorial（Editorial Commentary を含む）は入れない。article-ingest 経由の取り込みは書き込む前に止まる。
 - PubMed に無い論文（原稿・プレプリントなど）は未分類のまま（バッジなし）。通信エラーなら次の起動で再試行する。
 - PubMed にまだ無い論文（accept 直後の原稿など）は、論文JSONに `"articleType": "review"` と `"articleTypeSource": "manual"` を書けば
   その種別で表示し、分類し直さない（例: `Nishimura2026`）。
@@ -252,16 +265,16 @@ Documents のカード・Preview・RAG の論文一覧と根拠段落にバッ�
 |---|---|
 | `src/server/articleHarvester.ts` | 論文ページのHTML/JATSから主論文JSON（節・段落・図表）を作る |
 | `src/server/referenceHarvester.ts` | HTML/JATSから参考文献リストを抽出してJSON保存（PubMed 等への abstract 取得はしない） |
-| `src/server/articleClassifier.ts` | 主論文を PubMed で Original / Review に分類して論文JSONに書き込む（取り込み時・起動時） |
+| `src/server/articleClassifier.ts` | 種別（Original / Review）が未定の論文を起動時に引き直す。規則は `article-ingest/classify` |
 | `src/server/corpusRag.ts` | 複数論文の段落索引（メタデータ付き）、横断検索、Claude による引用付き回答 |
 | `src/server/embeddingStore.ts` | 埋め込みのディスクキャッシュとコサイン類似度 |
 | `src/server/server.ts` | Express API |
 | `src/server/library.ts` | フォルダ構成（共有の library.json）と Zotero 同期のアダプタ。本体は article-ingest の `library` / `zotero` で、ここは id の変換だけ |
 | `src/server/migrateLibrary.ts` | 旧 library.json を共有ファイルへマージする（`npm run migrate:library`） |
-| `src/server/zoteroConnector.ts` | CLI 取り込み用の Zotero 書き込み（DOI → アイテム登録 → コレクション指定） |
 | `src/server/mhtml.ts` | MHTML から本体の HTML と元URLを取り出す |
 | `scripts/ingest-mhtml.ts` | CLI 取り込み（`npm run ingest`）: 移動 → Zotero 登録 → JSON 化（対応出版社は article-ingest の正本）→ フォルダ同期 |
 | `scripts/migrate-to-canonical.ts` | 既存の `article_sets/` を正本へ移す（`npm run migrate:canonical`） |
+| `scripts/lib/ingest-common.ts` | 取り込み CLI の共通処理。Zotero への登録は `article-ingest/zoteroAdd` を呼ぶ |
 | `scripts/lib/article-ingest.ts` | article-ingest の呼び出し（`importMhtml.py`、別名、分類の移し替え、図の対応） |
 | `src/client/App.tsx` | 画面シェル（Documents / RAG / Preview の切り替え、データ読み込み） |
 | `src/client/LibraryScreen.tsx` | ドキュメント選択・取り込み画面（フォルダツリー、Import、文献カード） |

@@ -1,6 +1,6 @@
 // 正本（article-ingest の Article JSON、<DATA_HOME>/articles/*.json）を llamaindex の
 // ArticleSet / ReferenceSet として読む。正本は 50_article-json と共有なので、ここからは
-// 分類（classification と meta.pmid）以外を書き換えない。
+// 書き換えない（種別は article-ingest/classify が書く）。
 // どの論文を正本から読み、どれを article_sets/ から読むかは articleHarvester.ts の catalog が決める。
 import fs from "node:fs";
 import path from "node:path";
@@ -73,7 +73,7 @@ export function canonicalEntries(): CanonicalEntry[] {
   return entries;
 }
 
-// llamaindex の ArticleSet として読む。id は呼び出し側が決めた引用キー（aliases[0] か旧 article_sets の id）。
+// llamaindex の ArticleSet として読む。id は呼び出し側が決める（正本 id。旧引用キーを持つ論文はその旧 id）。
 export function projectCanonical(entry: CanonicalEntry, id: string): ArticleSet {
   const projected = toArticleSet(entry.article, {
     id,
@@ -122,20 +122,4 @@ export function canonicalReferenceSet(entry: CanonicalEntry, id: string, legacy?
     pubmedFound: records.filter((r) => r.pubmedFound).length,
     abstractFound: records.filter((r) => r.pubmed?.abstract?.trim()).length,
   };
-}
-
-// PubMed での分類を正本に書く。該当の2項目（classification と meta.pmid）だけを書き換え、
-// ほかの項目と書式（2スペースのインデント、末尾の改行）はそのまま残す。
-export function writeCanonicalClassification(
-  entry: CanonicalEntry,
-  classification: NonNullable<Article["classification"]>,
-  pmid: string,
-): void {
-  const raw = fs.readFileSync(entry.file, "utf-8");
-  const article = JSON.parse(raw) as Article;
-  article.classification = classification;
-  if (pmid) article.meta.pmid = pmid;
-  const tmp = `${entry.file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(article, null, 2) + (raw.endsWith("\n") ? "\n" : ""), "utf-8");
-  fs.renameSync(tmp, entry.file);
 }
