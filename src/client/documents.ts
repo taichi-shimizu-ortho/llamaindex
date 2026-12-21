@@ -65,6 +65,25 @@ export function formatDate(iso: string): string {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString();
 }
 
+export function cleanDoi(value: string | undefined): string {
+  return (value ?? "")
+    .trim()
+    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "")
+    .replace(/^doi:\s*/i, "");
+}
+
+// カードや詳細に表示する論文リンク。DOI があれば doi.org リンクに統一し、無ければ sourceUrl を使う。
+export function documentSourceLink(set: {
+  doi?: string;
+  sourceUrl?: string;
+}): { href: string; label: string; isDoi: boolean } | null {
+  const doi = cleanDoi(set.doi);
+  if (doi) return { href: `https://doi.org/${doi}`, label: `doi:${doi}`, isDoi: true };
+  const url = (set.sourceUrl ?? "").trim();
+  if (url) return { href: url, label: url, isDoi: false };
+  return null;
+}
+
 // ---- フォルダツリー ----
 
 export function childFolders(folders: LibraryFolder[], parentId: string | null): LibraryFolder[] {

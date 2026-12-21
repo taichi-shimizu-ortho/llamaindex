@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "./api.js";
 import { ArticleContentBrowser, locateParagraph, ReferenceRow, TARGET_PARAGRAPH_ID } from "./ArticleBrowser.js";
 import { ArticleTypeBadge } from "./ArticleTypeBadge.js";
-import { authorYearLabel, documentLabel, documentsInFolder, flattenFolders, matchingReferenceSet, shortName, sourceLabel } from "./documents.js";
+import { authorYearLabel, cleanDoi, documentLabel, documentsInFolder, flattenFolders, matchingReferenceSet, shortName, sourceLabel } from "./documents.js";
+import { JournalMetricsBadges } from "./JournalMetricsBadges.js";
 import { ReferenceMapContext } from "./markdown.js";
 import type {
   ArticleSet,
@@ -73,6 +74,12 @@ export function PreviewScreen({
   }, [articleId, refSummary?.id]);
 
   const shown = article?.id === articleId ? article : null;
+  const shownSummary = shown ? articleSets.find((s) => s.id === shown.id) : undefined;
+  const shownDoi = cleanDoi(shown?.doi);
+  const shownSourceUrl =
+    shown?.sourceUrl && (!shownDoi || cleanDoi(shown.sourceUrl).toLowerCase() !== shownDoi.toLowerCase())
+      ? shown.sourceUrl
+      : "";
   const location = useMemo(
     () => (shown && target?.passage ? locateParagraph(shown, target.passage) : null),
     [shown, target],
@@ -193,28 +200,41 @@ export function PreviewScreen({
         <ReferenceMapContext.Provider value={refMap}>
           <div className="dataset-summary">
             <div className="article-meta-header">
-              {shown.year && <div className="article-year">{[shown.year, shown.journal].filter(Boolean).join(" · ")}</div>}
+              {(shown.year || shown.journal || shownSummary?.impactFactor != null || shownSummary?.jifQuartile) && (
+                <div className="article-year article-year-row">
+                  <span>{[shown.year, shown.journal].filter(Boolean).join(" · ")}</span>
+                  <JournalMetricsBadges
+                    impactFactor={shownSummary?.impactFactor}
+                    jifQuartile={shownSummary?.jifQuartile}
+                    note={shownSummary?.metricsNote}
+                  />
+                </div>
+              )}
               <h2>
                 <ArticleTypeBadge type={shown.articleType} /> {documentLabel(shown)}
               </h2>
               {shown.authors?.length > 0 && <div className="article-authors">{shown.authors.join(", ")}</div>}
               <p className="article-source-url">
                 <span className="doc-id" title={shown.id}>{shortName(shown)}</span>
-                {" · "}
-                <span className="doc-origin" title={sourceLabel(shown).title}>{sourceLabel(shown).text}</span>
-                {shown.doi && (
+                {!shown.canonicalId && (
                   <>
                     {" · "}
-                    <a href={`https://doi.org/${shown.doi}`} target="_blank" rel="noreferrer">
-                      doi:{shown.doi}
+                    <span className="doc-origin" title={sourceLabel(shown).title}>{sourceLabel(shown).text}</span>
+                  </>
+                )}
+                {shownDoi && (
+                  <>
+                    {" · "}
+                    <a href={`https://doi.org/${shownDoi}`} target="_blank" rel="noreferrer">
+                      doi:{shownDoi}
                     </a>
                   </>
                 )}
-                {shown.sourceUrl && (
+                {shownSourceUrl && (
                   <>
                     {" · "}
-                    <a href={shown.sourceUrl} target="_blank" rel="noreferrer">
-                      {shown.sourceUrl}
+                    <a href={shownSourceUrl} target="_blank" rel="noreferrer">
+                      {shownSourceUrl}
                     </a>
                   </>
                 )}

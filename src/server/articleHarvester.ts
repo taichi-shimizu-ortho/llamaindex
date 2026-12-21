@@ -5,6 +5,7 @@ import { assertNotBotCheckPage } from "./botCheck.js";
 import { canonicalEntries, doiKey, projectCanonical, type CanonicalEntry } from "./canonicalStore.js";
 import { citationBaseId, uniqueJsonId } from "./citationId.js";
 import { PATHS } from "./config.js";
+import { lookupJournalMetrics } from "./journalMetrics.js";
 import type { MainArticleType } from "../shared/articleType.js";
 
 const EXCLUDED_SECTION_TYPES = new Set(["references", "acknowledgements", "excluded"]);
@@ -886,16 +887,21 @@ export function listArticleSets() {
   return [...catalog().values()]
     .map((entry) => {
       const set = entry.source === "canonical" ? projectCanonical(entry.canonical, entry.id) : entry.legacy.set;
+      const metrics = lookupJournalMetrics(set.journal);
       return {
         id: entry.id,
         title: set.title,
         // Preview の論文選択で「著者 年」表示に使う。
         authors: set.authors ?? [],
+        journal: set.journal ?? "",
         year: set.year ?? "",
         sourceUrl: set.sourceUrl,
         // Zotero同期の突き合わせキー。
         doi: set.doi ?? "",
         articleType: set.articleType ?? null,
+        ...(metrics?.impactFactor != null ? { impactFactor: metrics.impactFactor } : {}),
+        ...(metrics?.jifQuartile ? { jifQuartile: metrics.jifQuartile } : {}),
+        ...(metrics?.note ? { metricsNote: metrics.note } : {}),
         legacyRxfp1Ids: set.legacyRxfp1Ids,
         chunkCount: set.chunkCount,
         createdAt: set.createdAt,

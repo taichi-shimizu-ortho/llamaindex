@@ -44,6 +44,30 @@ const BASE = path.join(CODING, "llamaindex");
 // 文献データ（reference_sets / article_sets / raw_html）は llamaindex 配下に集約する。
 // Dropbox同期されるObsidianルート配下に置くことで、複数端末で共有する。
 
+// 隣のリポジトリ（pubmed-mcp）にあるジャーナル IF / Quartile リストを探す。
+// git worktree（.claude/worktrees/<name>）から実行しても見つけられるよう複数階層を候補にする。
+export function resolvePubmedMcpDir(
+  root = ROOT,
+  home = os.homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (env.PUBMED_MCP_DIR) return env.PUBMED_MCP_DIR;
+  const candidates = [
+    path.resolve(root, "..", "pubmed-mcp"),
+    path.resolve(root, "../../..", "pubmed-mcp"),
+    path.join(home, "uv-envs", "pubmed-mcp"),
+  ];
+  return (
+    candidates.find(
+      (dir) =>
+        fs.existsSync(path.join(dir, "orthopedic_journals_with_issn.csv")) ||
+        fs.existsSync(path.join(dir, "web", "lib", "journals.ts")),
+    ) ?? candidates[0]
+  );
+}
+
+const PUBMED_MCP_DIR = resolvePubmedMcpDir();
+
 export const PATHS = {
   outputDir: BASE,
   manuscriptReviewDir: process.env.MANUSCRIPT_REVIEW_DIR || BASE,
@@ -67,6 +91,9 @@ export const PATHS = {
   // 埋め込みベクトルのキャッシュ（再起動時の再埋め込みを避ける）。
   // Dropbox同期のBASE配下に置くことで複数端末でも再埋め込み不要。
   embeddingCacheDir: path.join(BASE, "embeddings_cache"),
+  // ジャーナル IF / Quartile リスト（pubmed-mcp と共有）
+  journalMetricsCsv: process.env.JOURNAL_METRICS_CSV || path.join(PUBMED_MCP_DIR, "orthopedic_journals_with_issn.csv"),
+  journalMetricsTs: process.env.JOURNAL_METRICS_TS || path.join(PUBMED_MCP_DIR, "web", "lib", "journals.ts"),
 };
 
 export type EmbedProvider = "embeddinggemma" | "openai";
