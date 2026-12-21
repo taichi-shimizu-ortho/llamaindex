@@ -14,6 +14,7 @@ import {
   folderPath,
   formatDate,
   matchingReferenceSet,
+  shortName,
   sourceLabel,
 } from "./documents.js";
 import type {
@@ -478,7 +479,7 @@ function DocumentCard({
       )}
 
       <div className="doc-meta">
-        <span className="doc-id">{set.id}</span>
+        <span className="doc-id" title={set.id}>{shortName(set)}</span>
         <span className="doc-origin" title={sourceLabel(set).title}>{sourceLabel(set).text}</span>
         <span>{set.chunkCount} paragraphs</span>
         <span className={referenceSet ? "" : "warn-text"}>
@@ -578,7 +579,7 @@ export function LibraryScreen({
     const needle = filter.trim().toLowerCase();
     const filtered = needle
       ? base.filter((set) =>
-          `${set.title ?? ""} ${set.id} ${set.sourceUrl ?? ""}`.toLowerCase().includes(needle),
+          `${set.title ?? ""} ${set.id} ${set.authorYear ?? ""} ${set.sourceUrl ?? ""}`.toLowerCase().includes(needle),
         )
       : base;
 

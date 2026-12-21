@@ -45,10 +45,12 @@ export interface ArticleSet {
   publicationTypes?: string[];
   articleType?: MainArticleType | null;
   // "manual" は PubMed に未収載の論文（accept 直後の原稿など）に手で付けた種別。分類し直さない
-  articleTypeSource?: "pubmed" | "manual";
+  articleTypeSource?: "pubmed" | "jats" | "manual";
   pubmedCheckedAt?: string;
   // 正本（article-ingest）から射影した論文だけが持つ。extractionSource は "article-json:<flavor>"
   canonicalId?: string;
+  // 表示用の「Xiao2021」。article-ingest が著者と年から毎回作る（保存しない・鍵に使わない）。正本から読む論文だけが持つ
+  authorYear?: string;
   qualityWarnings?: string[];
 }
 
@@ -715,7 +717,8 @@ export function articleSetPath(id: string): string {
  *
  * - 同じ DOI が両方にあれば正本を優先し、旧 JSON は読まない（消しもしない）。
  * - 射影の id は同じ DOI の旧 id、無ければ正本の aliases[0]、それも無ければ正本の id。
- *   引用キーが変わらないので library.json・フォルダ・引用ラベル・保存済みの md・埋め込みはそのまま使える。
+ *   新しい論文には別名を付けないので、正本の id がそのまま id になる（表示は authorYear）。
+ *   別名を持つ既存の論文は id が変わらないので library.json・フォルダ・引用ラベル・保存済みの md・埋め込みはそのまま使える。
  * - DOI の無い論文と、正本に無い論文（PDF 由来など）は article_sets/ から読む。
  * ------------------------------------------------------------------ */
 
@@ -898,6 +901,7 @@ export function listArticleSets() {
         createdAt: set.createdAt,
         // どこから読んだか（UI に小さく出す）
         canonicalId: set.canonicalId,
+        authorYear: set.authorYear,
         extractionSource: set.extractionSource ?? "",
       };
     })

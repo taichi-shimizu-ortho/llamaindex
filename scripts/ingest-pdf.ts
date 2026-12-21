@@ -6,11 +6,11 @@
 // （旧 article_sets の PDF 由来 20 本を正本へ移したのと同じ経路）。article_sets/ に書くと、同じ論文の正本が
 // 優先されて取り込み直しが一覧に出ないため。
 //   1. convert-local-pdf.py で本文・文献の JSON（旧 ArticleSet 形式）を作る
-//   2. base64 で埋め込まれた図の画像を、ファイル（<引用キー>_fig<N>.png）に取り出す
+//   2. base64 で埋め込まれた図の画像を、ファイル（<ID>_fig<N>.png）に取り出す
 //   3. article-ingest の import-json（最小限の JATS を <DATA_HOME>/raw/ に置く）→ build で正本を作る
-//   4. 図の画像を <DATA_HOME>/figures/<正本id>/ に置き、引用キーを aliases の先頭に入れ、profile の分類を移す
-//   5. 元の PDF を <データ>/pdf/<引用キー>.pdf に保管し、フォルダに割り当てる
-// DOI の無い論文は、引用キーがそのまま正本の id になる。
+//   4. 図の画像を <DATA_HOME>/figures/<正本id>/ に置き、profile の分類を移す（引用キーは付けない）
+//   5. 元の PDF を <データ>/pdf/<ID>.pdf に保管し、フォルダに割り当てる
+// DOI の無い論文は、profile の ID がそのまま正本の id になる。
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -25,11 +25,9 @@ import { PATHS } from "../src/server/config.js";
 import { readLibrary, writeLibrary } from "../src/server/library.js";
 import { classifyArticle } from "../src/server/articleClassifier.js";
 import {
-  aliasOwner,
   articleIngestDir,
   doiKey,
   findCanonicalByDoi,
-  setCitationKey,
   transferClassification,
   updateCorpus,
   writeArticle,
@@ -136,13 +134,9 @@ async function main() {
     const doi = doiKey(article.doi);
     const slug = doi ? slugFromDoi(article.doi, id) : id;
 
-    // 既にある論文を守る: 同じ論文が別の引用キーで入っていれば止め、同じキーなら --replace のときだけ作り直す。
+    // 既にある論文を守る: 同じ論文（DOI、無ければ id）が入っていれば、--replace のときだけ作り直す。
     const existing = existingCanonical(doi, slug);
-    const owner = aliasOwner(id);
-    if (owner && owner !== existing?.id) throw new Error(`${id} is already the citation key of another canonical article (${owner})`);
     if (existing) {
-      const key = existing.article.aliases?.[0];
-      if (key && key.toLowerCase() !== id.toLowerCase()) throw new Error(`DOI already imported as ${key} (canonical ${existing.id})`);
       if (!replace) throw new Error(`${id} already exists as canonical ${existing.id}; review before using --replace`);
     }
     if (fs.existsSync(path.join(PATHS.articleOutputDir, `${id}.json`))) {
@@ -176,9 +170,9 @@ async function main() {
     const canonicalId = row.id;
     if (existing && existing.id !== canonicalId) throw new Error(`build wrote ${canonicalId}, expected ${existing.id}`);
 
-    // 4. 引用キー・図の画像・分類
-    const canonical = setCitationKey(canonicalId, id);
-    const built = canonical.article;
+    // 4. 図の画像・分類（引用キーは付けない。既にある別名は build が引き継ぐ）
+    const builtFile = path.join(dirFor("articles"), `${canonicalId}.json`);
+    const built = JSON.parse(fs.readFileSync(builtFile, "utf8")) as Article;
     let attached = 0;
     for (const figure of built.figures) {
       const name = figure.graphics.map((g) => path.basename(g)).find((g) => images.has(g));
@@ -192,7 +186,7 @@ async function main() {
     if (attached < images.size) console.warn(`  ⚠ ${images.size - attached} of ${images.size} figure images did not match a figure`);
     const classified = transferClassification(built, article);
     if (article.pmid && !built.meta.pmid) built.meta.pmid = article.pmid;
-    writeArticle(canonical.file, built);
+    writeArticle(builtFile, built);
 
     // 5. 元の PDF とフォルダ
     fs.mkdirSync(PATHS.pdfDir, { recursive: true });
@@ -200,14 +194,14 @@ async function main() {
     // Read again so folder changes during conversion are retained.
     const next = readLibrary();
     if (!next.folders.some(f => f.id === folder.id)) throw new Error("Target folder was removed during conversion");
-    next.assignments[id] = folder.id;
+    next.assignments[canonicalId] = folder.id;
     writeLibrary(next);
     updateCorpus();
 
     let type = built.classification?.articleType ?? "";
     if (!classified) {
       try {
-        type = (await classifyArticle(id)).articleType ?? "not in PubMed";
+        type = (await classifyArticle(canonicalId)).articleType ?? "not in PubMed";
       } catch (e: any) {
         type = `classification failed (${String(e?.message ?? e)}; retried on next server start)`;
       }

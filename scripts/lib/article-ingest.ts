@@ -74,7 +74,7 @@ export interface ImportResult {
 // MHTML → JATS → npm run build（article-ingest）。dryRun では何も書かない。
 export function importMhtml(
   file: string,
-  options: { key?: string; figureDirs?: string[]; dryRun?: boolean; force?: boolean; corpus?: boolean } = {},
+  options: { key?: string; figureDirs?: string[]; dryRun?: boolean; force?: boolean; corpus?: boolean; classify?: boolean } = {},
 ): ImportResult {
   const args = ["run", "--no-project", "--python", ">=3.10", "python", "-I", path.join(articleIngestDir(), "src", "tools", "importMhtml.py"), file];
   if (options.key) args.push("--key", options.key);
@@ -84,6 +84,7 @@ export function importMhtml(
   if (options.dryRun) args.push("--dry-run");
   if (options.force) args.push("--force");
   if (options.corpus === false) args.push("--no-corpus");
+  if (options.classify === false) args.push("--no-classify");
   const result = spawnSync(process.env.UV ?? "uv", args, { cwd: articleIngestDir(), encoding: "utf-8", env: process.env, maxBuffer: 64 * 1024 * 1024 });
   if (result.error) throw result.error;
   const line = (result.stdout ?? "").split("\n").find((l) => l.startsWith("RESULT "));
@@ -143,7 +144,8 @@ export function ensureAliases(canonicalId: string, aliases: string[]): string[] 
   return added;
 }
 
-// 引用キーを aliases の先頭にする（llamaindex は aliases[0] を id にする）。extra は旧 id など、ほかの呼び名。
+// 旧引用キーを aliases の先頭にする（llamaindex は aliases[0] を id にする）。extra は旧 id など、ほかの呼び名。
+// article_sets/ にあった論文を正本へ移すときだけ使う。新しい論文には付けない（識別は正本 id、表示は authorYear）。
 export function setCitationKey(canonicalId: string, key: string, extra: string[] = []): CanonicalFile {
   ensureAliases(canonicalId, [key, ...extra]);
   const file = path.join(dirFor("articles"), `${canonicalId}.json`);
@@ -156,14 +158,9 @@ export function setCitationKey(canonicalId: string, key: string, extra: string[]
   return { id: canonicalId, file, article };
 }
 
-// 別名の持ち主（正本 id）。無ければ undefined。
-export function aliasOwner(alias: string): string | undefined {
-  return buildAliasIndex().byAlias.get(alias.toLowerCase());
-}
-
 export interface LegacyClassification {
   articleType?: "original" | "review" | "manuscript" | null;
-  articleTypeSource?: "pubmed" | "manual";
+  articleTypeSource?: "pubmed" | "jats" | "manual";
   publicationTypes?: string[];
   pubmedCheckedAt?: string;
   pmid?: string;

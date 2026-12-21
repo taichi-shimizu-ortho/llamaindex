@@ -1,4 +1,6 @@
 // 出版社サイトから保存した MHTML を1本ずつ取り込む CLI。
+// 新しい論文の取り込みの入口は article-ingest の `npm run ingest`。こちらは、article-ingest が
+// 扱えない出版社のページと、Downloads からの一括取り込みのために残している。
 //
 //   npm run ingest -- -c general                     # Downloads の最新 MHTML を general へ
 //   npm run ingest -- -c general --doi 10.1177/...   # DOI を明示（MHTML 内の DOI と照合する）
@@ -14,8 +16,8 @@
 // 最後に Zotero のコレクション構成をフォルダへ同期する（Web UI の Sync collections → Apply と同じ）。
 //
 // 4 の本文は出版社で分かれる（2026-11-28〜）。article-ingest が扱える出版社（ScienceDirect・Wiley・SAGE・PMC・MDPI・
-// Frontiers・OUP・IOP・Bone & Joint・Dove）は article-ingest で正本 <DATA_HOME>/articles/ を作り、引用キー
-// （著者の姓＋年、例 Smith2026）を aliases の先頭に入れる。それ以外の出版社は今までどおり TS のパーサで article_sets/ に書く。
+// Frontiers・OUP・IOP・Bone & Joint・Dove）は article-ingest で正本 <DATA_HOME>/articles/ を作る。
+// 新しい論文に引用キーは付けない（識別は正本 id、表示は著者と年から作る）。それ以外の出版社は今までどおり TS のパーサで article_sets/ に書く。
 import fs from "node:fs";
 import path from "node:path";
 import { PATHS } from "../src/server/config.js";
@@ -26,7 +28,8 @@ import { classifyArticle } from "../src/server/articleClassifier.js";
 import { doiKey as normalizeDoi } from "../src/server/canonicalStore.js";
 import { syncZotero } from "../src/server/library.js";
 import { addToZotero, downloadsDir, isSameFile, moveFile, zoteroContext } from "./lib/ingest-common.js";
-import { aliasOwner, articleIngestPublisher, doiKey, findCanonicalByDoi, importMhtml, setCitationKey } from "./lib/article-ingest.js";
+import { articleIngestPublisher, findCanonicalByDoi, importMhtml } from "./lib/article-ingest.js";
+import { authorYear } from "article-ingest/identity";
 import { articleIdForDoi } from "../src/server/articleHarvester.js";
 import { citationBaseId } from "../src/server/citationId.js";
 import type { ZoteroContext } from "./lib/ingest-common.js";
@@ -104,7 +107,7 @@ async function ingest(file: string, options: Options, ctx: ZoteroContext | null)
     console.log(`  MHTML: ${stored}`);
   }
 
-  if (ctx) await addToZotero(doi, page.sourceUrl, ctx, options.dryRun);
+  if (ctx) await addToZotero(doi, ctx, options.dryRun);
 
   if (articleIngestPublisher(page.sourceUrl)) {
     await ingestCanonical(options.dryRun ? file : stored, doi, page.html, options.dryRun);
@@ -127,59 +130,32 @@ async function ingest(file: string, options: Options, ctx: ZoteroContext | null)
   console.log(`  JSON: ${article.id} — ${article.sections.length} sections, ${article.chunkCount} paragraphs, ${reference.totalReferences} references, ${type}`);
 }
 
-// 新しい引用キー: 著者の姓＋年。article_sets と正本の別名のどちらにも、別の論文として使われていないものにする。
-function newCitationKey(html: string, doi: string): string {
-  const base = citationBaseId(html, "", "Article");
-  const targetDoi = doiKey(doi);
-  const existingCanonicalId = findCanonicalByDoi(doi)?.id;
-  for (let n = 1; ; n++) {
-    const id = n === 1 ? base : `${base}-${n}`;
-    const legacy = path.join(PATHS.articleOutputDir, `${id}.json`);
-    let legacyConflict = false;
-    if (fs.existsSync(legacy)) {
-      try {
-        const legacyDoi = doiKey(JSON.parse(fs.readFileSync(legacy, "utf-8")).doi);
-        legacyConflict = !legacyDoi || legacyDoi !== targetDoi;
-      } catch {
-        legacyConflict = true;
-      }
-    }
-    const owner = aliasOwner(id);
-    if (!legacyConflict && (!owner || owner === existingCanonicalId)) return id;
-  }
-}
-
 // article-ingest 経由（正本へ）の本文の取り込み。file は保管後の MHTML（dry run では元の場所）。
+// 引用キーは付けない。figureStem は、手で保存した図（<著者年>_fig<N>.jpg）を探すときの名前にだけ使う。
 async function ingestCanonical(file: string, doi: string, html: string, dryRun: boolean) {
-  const id = articleIdForDoi(doi) ?? newCitationKey(html, doi);
   const existing = findCanonicalByDoi(doi);
-  const preview = importMhtml(file, { key: id, figureDirs: [downloadsDir()], dryRun: true });
+  const figureStem = articleIdForDoi(doi) ?? citationBaseId(html, "", "Article");
+  const preview = importMhtml(file, { key: figureStem, figureDirs: [downloadsDir()], dryRun: true });
   const s = preview.summary;
   for (const warning of [...s.warnings, ...s.notices]) console.log(`  ⚠ ${warning}`);
   if (dryRun) {
-    console.log(`  JSON: would ${existing ? "rebuild" : "write"} the canonical article ${existing?.id ?? preview.slug} (alias ${id}) via article-ingest [${s.publisher}]`);
+    console.log(`  JSON: would ${existing ? "rebuild" : "write"} the canonical article ${existing?.id ?? preview.slug} via article-ingest [${s.publisher}]`);
     console.log(`        ${s.sections} sections, ${s.paragraphs} paragraphs, ${s.references} references, ${s.figures} figures, ${s.tables} tables`);
     return;
   }
-  importMhtml(file, { key: id, figureDirs: [downloadsDir()], force: !!existing });
+  importMhtml(file, { key: figureStem, figureDirs: [downloadsDir()], force: !!existing });
   const canonical = findCanonicalByDoi(doi);
   if (!canonical) throw new Error(`article-ingest did not produce a canonical article with DOI ${doi}`);
-  setCitationKey(canonical.id, id);
-  let type = "";
-  try {
-    const classified = await classifyArticle(id);
-    type = classified.articleType ?? "not in PubMed";
-  } catch (e: any) {
-    type = `classification failed (${String(e?.message ?? e)}; retried on next server start)`;
-  }
-  console.log(`  JSON: canonical ${canonical.id} (alias ${id}) — ${s.sections} sections, ${s.paragraphs} paragraphs, ${s.references} references, ${type}`);
+  // 種別は article-ingest が取り込み時に決めている
+  const type = canonical.article.classification?.articleType ?? "type undecided";
+  console.log(`  JSON: canonical ${canonical.id} (${authorYear(canonical.article)}) — ${s.sections} sections, ${s.paragraphs} paragraphs, ${s.references} references, ${type}`);
 }
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const files = inputFiles(options);
   const ctx = options.zotero ? await zoteroContext(options.collection) : null;
-  if (ctx) console.log(`Zotero collection: ${ctx.target.name}${options.dryRun ? "  (dry run: nothing is written)" : ""}`);
+  if (ctx) console.log(`Zotero collection: ${ctx.target.path}${options.dryRun ? "  (dry run: nothing is written)" : ""}`);
 
   let failed = 0;
   for (const file of files) {

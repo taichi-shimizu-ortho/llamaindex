@@ -58,6 +58,8 @@ export interface ArticleSetSummary {
   createdAt: string;
   // 正本（article-ingest）から読んだ論文だけが持つ。extractionSource は "article-json:<flavor>" など、読み込みの経路
   canonicalId?: string;
+  // 表示用の「Xiao2021」（正本から読んだ論文だけ）
+  authorYear?: string;
   extractionSource?: string;
 }
 
@@ -97,6 +99,7 @@ export interface ArticleSet {
   publicationTypes?: string[];
   articleType?: MainArticleType | null;
   canonicalId?: string;
+  authorYear?: string;
   extractionSource?: string;
 }
 

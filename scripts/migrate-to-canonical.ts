@@ -258,7 +258,7 @@ function runJson(plan: Plan, force: boolean): string {
 
 function runMhtml(plan: Plan, force: boolean): { id: string; warnings: string[] } {
   const figures = path.join(PATHS.rawHtmlDir, `${plan.id}_figures`);
-  const result = importMhtml(plan.mhtml!, { key: plan.id, figureDirs: [figures], force, corpus: false });
+  const result = importMhtml(plan.mhtml!, { key: plan.id, figureDirs: [figures], force, corpus: false, classify: false });
   const canonical = findCanonicalByDoi(plan.doi);
   if (!canonical) throw new Error(`imported ${result.slug}, but its DOI (${result.summary.doi}) does not match ${plan.doi}`);
   return { id: canonical.id, warnings: [...result.summary.warnings, ...result.summary.notices] };

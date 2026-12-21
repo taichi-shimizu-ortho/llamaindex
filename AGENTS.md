@@ -1,4 +1,11 @@
 uvの環境は"~/uv-envs/llamaindex/.venv"の中にあるものを使ってください
 作成したmdは"~/Dropbox/obsidian/50_coding/llamaindex"に保存してください
 
+文献の取り込みの入口は article-ingest の `npm run ingest` 1つ（正本・図・種別・Zotero への登録・library.json まで行う）。ここの `ingest` / `ingest:offline` / `ingest:pdf` は、article-ingest が扱えない出版社と PDF のためだけに残している。新しい取り込み経路をここに作らない。
+Zotero への書き込みは `article-ingest/zoteroAdd` だけを使う。
+論文の識別は正本 id（DOI 由来）で行い、引用キーを新しく付けない。AuthorYear は表示用で、正本の著者と年から作られる `authorYear` を使う（保存しない・鍵にしない）。既存の別名（aliases）は、埋め込みキャッシュ・reference_sets・選択・ノートが参照しているので消さない。
+種別（Original / Review）は article-ingest が取り込み時に決める。規則は `article-ingest/classify` にだけ置く。
+Editorial（Editorial Commentary を含む）はこのデータベースに入れない。
+PDF は要らない（取り込みにも Zotero にも使わない）。
+
 ## Imported Claude Cowork project instructions

@@ -104,8 +104,11 @@ function normalized(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
-// 取り込み時の連番サフィックス（-2 など）を落とした ID を引用ラベルにする（例: Li2026）。
-function baseLabel(id: string): string {
+// 引用ラベル（例: Li2026）。正本から読む論文は著者と年から作った authorYear を使う。
+// article_sets/ だけの論文は、ID（AuthorYear）から連番サフィックス（-2 など）を落としたもの。
+function baseLabel(set: ArticleSet): string {
+  if (set.authorYear) return set.authorYear;
+  const id = isRxfp1Article(set.id) ? set.id.slice(RXFP1_ARTICLE_PREFIX.length) : set.id;
   return id.replace(/-\d+$/, "");
 }
 
@@ -289,12 +292,11 @@ async function loadCorpus(articleIds: unknown, options: { cachedOnly?: boolean }
 
   // 同じ引用ラベルが複数あれば a, b, … を付けて区別する。
   const labelCount = new Map<string, number>();
-  const labelFor = (id: string) => baseLabel(isRxfp1Article(id) ? id.slice(RXFP1_ARTICLE_PREFIX.length) : id);
-  for (const { id } of loaded) labelCount.set(labelFor(id), (labelCount.get(labelFor(id)) ?? 0) + 1);
+  for (const { index } of loaded) labelCount.set(baseLabel(index.set), (labelCount.get(baseLabel(index.set)) ?? 0) + 1);
   const labelSeen = new Map<string, number>();
 
   const papers = loaded.map(({ id, index }): CorpusPaper => {
-    const base = labelFor(id);
+    const base = baseLabel(index.set);
     let label = base;
     if ((labelCount.get(base) ?? 0) > 1) {
       const n = labelSeen.get(base) ?? 0;

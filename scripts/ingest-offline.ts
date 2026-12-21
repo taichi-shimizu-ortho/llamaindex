@@ -1,16 +1,17 @@
 // 保存済み MHTML を出版社別のオフライン変換で取り込む CLI。
+// 新しい論文の取り込みの入口は article-ingest の `npm run ingest`。こちらは、article-ingest が扱えない出版社のために残している。
 //
 //   npm run ingest:offline -- -c "postless traction" mhtml/postless/wiley/Habib2018.mhtml
 //   npm run ingest:offline -- -c "postless traction" mhtml/postless/wiley/      # フォルダ内の .mhtml をすべて
 //   npm run ingest:offline -- -c general --dry-run ~/Downloads/Smith2026.mhtml   # 何も書かずに変換結果と行き先を確認
 //
-// ファイル名（拡張子を除く）がそのまま論文ID（引用キー。例: Habib2018）になる。出版社は MHTML の保存元URLから自動判定し、
+// ファイル名（拡張子を除く。例: Habib2018）は、図と MHTML の保管名に使う。article_sets/ に書く論文では論文IDにもなる。出版社は MHTML の保存元URLから自動判定し、
 // DOI・タイトル・著者はページのメタタグから読む。
 //
 // 変換は出版社で分かれる（2026-11-28〜）。
 //   article-ingest が扱える出版社（ScienceDirect・Wiley・SAGE・PMC・MDPI・Frontiers・OUP・IOP・Bone & Joint・Dove）
 //     → article-ingest の importMhtml.py で JATS にし、正本 <DATA_HOME>/articles/<DOI由来id>.json を作る。
-//       引用キーは正本の aliases の先頭に入る。article_sets/ には書かない（一覧・RAG は正本から読む）。
+//       識別は正本 id で、引用キーは付けない。article_sets/ には書かない（一覧・RAG は正本から読む）。
 //   それ以外（Springer・PNAS・JBJS など）、または --legacy
 //     → 今までどおり scripts/convert-local-mhtml.py で article_sets / reference_sets / raw_html に書く。
 //
@@ -30,12 +31,13 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { PATHS } from "../src/server/config.js";
-import { articleIdForDoi } from "../src/server/articleHarvester.js";
+import { authorYear } from "article-ingest/identity";
+import { articleIdForDoi, loadArticleSet } from "../src/server/articleHarvester.js";
 import { classifyArticle } from "../src/server/articleClassifier.js";
 import { doiKey as normalizeDoi } from "../src/server/canonicalStore.js";
 import { syncZotero } from "../src/server/library.js";
 import { addToZotero, downloadsDir, isInside, isSameFile, moveFile, zoteroContext } from "./lib/ingest-common.js";
-import { aliasOwner, articleIngestPublisher, findCanonicalByDoi, importMhtml, setCitationKey, snapshotUrl } from "./lib/article-ingest.js";
+import { articleIngestPublisher, findCanonicalByDoi, importMhtml, setCitationKey, snapshotUrl } from "./lib/article-ingest.js";
 import type { ZoteroContext } from "./lib/ingest-common.js";
 
 const USAGE =
@@ -183,34 +185,33 @@ async function ingestCanonical(file: string, id: string, sourceUrl: string, opti
     console.log(`    → save missing figures as ${id}_fig<N>.jpg in ${options.figureDirs[0] ?? downloadsDir()} and re-run with --replace`);
   }
 
-  // ID・DOI の衝突を確かめる
-  const sameDoi = articleIdForDoi(doi);
-  if (sameDoi && sameDoi !== id) throw new Error(`DOI already imported as ${sameDoi}; use --id ${sameDoi} --replace to update it`);
+  // 識別は DOI（正本 id）で行う。id はファイル名の幹で、図と MHTML の保管名にだけ使う。
   const legacyPath = path.join(PATHS.articleOutputDir, `${id}.json`);
-  const legacy = fs.existsSync(legacyPath) ? JSON.parse(fs.readFileSync(legacyPath, "utf-8")) : null;
-  if (legacy && normalizeDoi(legacy.doi ?? "") !== doi) throw new Error(`ID ${id} is already used by another paper (${legacy.doi}); rename the file`);
+  const sameName = fs.existsSync(legacyPath) ? JSON.parse(fs.readFileSync(legacyPath, "utf-8")) : null;
+  if (sameName && normalizeDoi(sameName.doi ?? "") !== doi) throw new Error(`${id} is the name of another paper in article_sets (${sameName.doi}); rename the file or use --id`);
   const existing = findCanonicalByDoi(doi);
-  const owner = aliasOwner(id);
-  if (owner && owner !== existing?.id) throw new Error(`ID ${id} is already an alias of another canonical article (${owner}); rename the file`);
-  if ((existing || legacy) && !options.replace) throw new Error(`${id} is already imported; review it and re-run with --replace to overwrite`);
+  const imported = articleIdForDoi(doi);
+  if (imported && !options.replace) throw new Error(`${doi} is already imported as ${imported}; review it and re-run with --replace to overwrite`);
 
   const { stored, alreadyArchived } = archiveTarget(file, id, s.publisher, options.copy);
   if (options.dryRun) {
     console.log(`  MHTML: ${stored === file || alreadyArchived ? "stays at" : options.copy ? "would copy to" : "would move to"} ${relData(stored)}`);
-    console.log(`  JSON: would ${existing ? "rebuild" : "write"} the canonical article ${existing?.id ?? preview.slug} with alias ${id}`);
-    if (ctx) await addToZotero(doi, sourceUrl, ctx, true);
+    console.log(`  JSON: would ${existing ? "rebuild" : "write"} the canonical article ${existing?.id ?? preview.slug}`);
+    if (ctx) await addToZotero(doi, ctx, true);
     return;
   }
 
   const result = importMhtml(file, { key: id, figureDirs, force: !!existing || options.replace });
   const canonical = findCanonicalByDoi(doi);
   if (!canonical) throw new Error(`article-ingest wrote ${result.slug}, but no canonical article has DOI ${doi}`);
-  setCitationKey(canonical.id, id, legacy?.legacyRxfp1Ids ?? []);
+  // article_sets/ から移る論文だけ、これまでの id で引けるように別名を残す。新しい論文には付けない。
+  const legacy = imported && !existing ? loadArticleSet(imported) : null;
+  if (legacy) setCitationKey(canonical.id, legacy.id, legacy.legacyRxfp1Ids ?? []);
   archive(file, stored, alreadyArchived, options.copy);
-  const type = await classify(id);
-  console.log(`  JSON: canonical ${canonical.id} (alias ${id}) written, ${type}`);
-  if (legacy) console.log(`  Note: article_sets/${id}.json is kept but no longer read (the canonical article has the same DOI)`);
-  if (ctx) await addToZotero(doi, sourceUrl, ctx, false);
+  const type = canonical.article.classification?.articleType ?? "type undecided";
+  console.log(`  JSON: canonical ${canonical.id} (${authorYear(canonical.article)}) written, ${type}`);
+  if (legacy) console.log(`  Note: article_sets/${legacy.id}.json is kept but no longer read (the canonical article has the same DOI)`);
+  if (ctx) await addToZotero(doi, ctx, false);
 }
 
 const backupStamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -261,7 +262,7 @@ async function ingest(file: string, options: Options, ctx: ZoteroContext | null)
     if (options.dryRun) {
       console.log(`  MHTML: ${stored === file || alreadyArchived ? "stays at" : options.copy ? "would copy to" : "would move to"} ${relData(stored)}`);
       console.log(`  JSON: would ${exists ? "replace" : "write"} article_sets/${id}.json and reference_sets/${id}.json (${figureFiles.length} figure files)`);
-      if (ctx) await addToZotero(doi, article.sourceUrl, ctx, true);
+      if (ctx) await addToZotero(doi, ctx, true);
       return;
     }
 
@@ -283,7 +284,7 @@ async function ingest(file: string, options: Options, ctx: ZoteroContext | null)
       for (const name of figureFiles) fs.copyFileSync(path.join(dir, "figures", name), path.join(figureDir, name));
     }
     console.log(`  JSON: ${id} written, ${await classify(id)}`);
-    if (ctx) await addToZotero(doi, article.sourceUrl, ctx, false);
+    if (ctx) await addToZotero(doi, ctx, false);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
@@ -295,7 +296,7 @@ async function main() {
   if (options.id && files.length !== 1) throw new Error("--id requires exactly one MHTML file");
   if (!options.figureDirs.length && fs.existsSync(downloadsDir())) options.figureDirs.push(downloadsDir());
   const ctx = options.zotero ? await zoteroContext(options.collection) : null;
-  if (ctx) console.log(`Zotero collection: ${ctx.target.name}${options.dryRun ? "  (dry run: nothing is written)" : ""}`);
+  if (ctx) console.log(`Zotero collection: ${ctx.target.path}${options.dryRun ? "  (dry run: nothing is written)" : ""}`);
   else if (options.dryRun) console.log("Dry run: nothing is written");
 
   let failed = 0;
