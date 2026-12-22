@@ -184,7 +184,7 @@ test("finds a reworded result by meaning, and says when embeddings are missing",
   const reworded = "Wear was greater when the cup was placed steeply.";
   fs.writeFileSync(file, JSON.stringify({
     id: "Meaning2020", title: "Cup position study", authors: ["Jane Doe"], year: "2020", doi: "10.1234/meaning", createdAt: "", articleType: "original",
-    sections: [{ title: "Results", type: "results", paragraphs: ["Surgery time was recorded.", reworded], subsections: [] }],
+    sections: [{ title: "Results", type: "results", paragraphs: [`Surgery time was recorded. ${"Other data. ".repeat(320)}`, reworded, `Follow-up was complete. ${"Other data. ".repeat(320)}`], subsections: [] }],
   }));
   fileInFolder("Doe2020", "Meaning2020");
   try {
@@ -199,9 +199,10 @@ test("finds a reworded result by meaning, and says when embeddings are missing",
     };
     const found = await collectManuscriptEvidence(request, services);
     assert.equal(found.evidence[0].excerpt, reworded);
+    assert.equal(found.evidence.length, 2);
     assert.deepEqual(embedded, ["Inclined sockets erode (1)."]);
 
-    assert.deepEqual((await collectManuscriptEvidence(request, undefined)).evidence, []);
+    assert.notEqual((await collectManuscriptEvidence(request, undefined)).evidence[0].excerpt, reworded);
     const missing = await collectManuscriptEvidence(request, { ...services, passageVectors: async () => { throw new Error("down"); } });
     assert.ok(missing.notes.some((note) => note.startsWith("No embeddings for Meaning2020.")));
     const down = await collectManuscriptEvidence(request, { ...services, embedQuery: async () => { throw new Error("down"); } });
@@ -252,6 +253,24 @@ test("reuses the loaded literature until a file changes", () => {
     fs.rmSync(file);
   }
   assert.ok(!loadLiterature().sources.some((source) => source.id === "Added2020"));
+});
+
+test("returns all Results text of a cited paper with short Results, even where no word matches", () => {
+  const file = path.join(PATHS.articleOutputDir, "Short2020.json");
+  const survival = "Kaplan-Meier analysis showed 86% at five years.";
+  fs.writeFileSync(file, JSON.stringify({
+    id: "Short2020", title: "Short report", authors: ["Jane Doe"], year: "2020", doi: "10.1234/short", createdAt: "", articleType: "original",
+    sections: [{ title: "Results", type: "results", paragraphs: ["Walking distance improved.", "Implant position was measured.", "Implant score improved.", "Implant loosening was rare.", survival], subsections: [] }],
+  }));
+  try {
+    const { evidence } = retrieveLiterature(loadLiterature(), {
+      request_id: "R", claim_id: "C", query: "implant outcomes were good", cited_source_ids: ["1"], mode: "verify_cited_sources",
+    }, { 1: "doi:10.1234/short" });
+    assert.equal(evidence.length, 5);
+    assert.ok(evidence.some((record) => record.excerpt === survival));
+  } finally {
+    fs.rmSync(file);
+  }
 });
 
 test("gives Results text room before a second Methods paragraph or figure legend", () => {

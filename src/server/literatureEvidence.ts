@@ -294,8 +294,10 @@ function rxfp1PassageSimilarity(semantic?: SemanticEvidence) {
   });
 }
 
-function rank(query: string, sources: Source[], limit: number, perPaper: number,
-  similarity?: (source: Source, passage: Passage) => number | undefined) {
+type SourceSimilarity = (source: Source, passage: Passage) => number | undefined;
+
+/** Passages ordered by words and meaning. Those that match on neither are left out. */
+function order(query: string, sources: Source[], window: number, similarity?: SourceSimilarity) {
   const candidates = sources.flatMap((source) => source.passages.filter((p) => !p.background).map((passage) => ({ source, passage })));
   const boost = (p: Passage) => /^(?:results|table|figure)$/.test(p.group) ? 1.15 : 1;
   const lexical = rankByText(query, candidates, ({ passage }) => passage.terms, ({ passage }) => boost(passage));
@@ -304,26 +306,63 @@ function rank(query: string, sources: Source[], limit: number, perPaper: number,
     const score = item.passage.terms.size < 3 ? undefined : similarity(item.source, item.passage);
     return score === undefined ? [] : [{ item, score: score * boost(item.passage) }];
   }).sort((a, b) => b.score - a.score);
-  const ranked = fusePassageRanks(lexical, dense, Math.max(30, limit * 5));
-  const hits = new Set<(typeof candidates)[number]>();
+  return fusePassageRanks(lexical, dense, window).map(({ item }) => item);
+}
+
+const isMethods = (passage: Passage) => /^(?:methods|materials\|methods)$/.test(passage.group);
+
+const CITED_TEXT_CHARS = 4000;
+const CITED_SUPPORT = 2;
+const CITED_MIN = 4;
+
+/**
+ * Passages of one cited paper. Ranking alone can drop the result that settles a claim, such as a survival
+ * analysis for a claim about long-term outcomes. The Results text of most papers is short, so all of it is
+ * returned up to CITED_TEXT_CHARS, best match first. Tables, Methods and figure legends have their own places,
+ * at most one Methods paragraph and one legend, and more only when a paper has little else to show.
+ */
+function citedPassages(query: string, source: Source, similarity?: SourceSimilarity) {
+  const ranked = order(query, [source], Infinity, similarity);
+  const text = (passage: Passage) => !isMethods(passage) && !/^(?:table|figure)$/.test(passage.group);
+  const seen = new Set(ranked.map(({ passage }) => passage));
+  const unmatched = source.passages.filter((passage) => !passage.background && text(passage) && passage.terms.size >= 3 && !seen.has(passage));
+  const hits: { source: Source; passage: Passage }[] = [];
+  let chars = 0;
+  for (const passage of [...ranked.map((hit) => hit.passage).filter(text), ...unmatched]) {
+    if (chars && chars + passage.text.length > CITED_TEXT_CHARS) continue;
+    chars += passage.text.length;
+    hits.push({ source, passage });
+  }
+  const support = ranked.filter(({ passage }) => !text(passage));
+  const kindOf = (passage: Passage) => isMethods(passage) ? "methods" : passage.group;
+  const first = support.filter(({ passage }, index) => passage.group === "table"
+    || support.findIndex((other) => kindOf(other.passage) === kindOf(passage)) === index).slice(0, CITED_SUPPORT);
+  hits.push(...first);
+  hits.push(...support.filter((hit) => !first.includes(hit)).slice(0, Math.max(0, CITED_MIN - hits.length)));
+  return hits;
+}
+
+function rank(query: string, sources: Source[], limit: number, perPaper: number, similarity?: SourceSimilarity) {
+  const ranked = order(query, sources, Math.max(30, limit * 5), similarity);
+  const hits = new Set<(typeof ranked)[number]>();
   const counts = new Map<string, number>();
   const supporting = new Set<string>();
   // Long Methods paragraphs and short figure legends outrank Results text in word matching, so each paper
   // first gives at most one of each. The second pass uses more only where Results text and tables leave room.
   for (const pass of ["findings", "rest"]) {
-    for (const { item: hit } of ranked) {
+    for (const hit of ranked) {
       if (hits.size === limit) break;
       const { id } = hit.source;
       const count = counts.get(id) ?? 0;
       const { group } = hit.passage;
-      const kind = group === "figure" ? `${id} figure` : /^(?:methods|materials\|methods)$/.test(group) ? `${id} methods` : "";
+      const kind = group === "figure" ? `${id} figure` : isMethods(hit.passage) ? `${id} methods` : "";
       if (count >= perPaper || hits.has(hit) || (pass === "findings" && supporting.has(kind))) continue;
       if (kind) supporting.add(kind);
       hits.add(hit);
       counts.set(id, count + 1);
     }
   }
-  return ranked.flatMap(({ item }) => hits.has(item) ? [item] : []);
+  return ranked.filter((hit) => hits.has(hit));
 }
 
 function studyContext(passage: Passage): Evidence["study_context"] {
@@ -409,7 +448,7 @@ export function retrieveLiterature(
       sourceChecks.push(check);
       if (!source) continue;
       citedWorks.add(identity(source));
-      const hits = rank(query, [source], 4, 4, local ?? legacy);
+      const hits = citedPassages(query, source, local ?? legacy);
       for (const hit of hits) evidence.push(evidenceRecord(request, hit, "cited_source", id));
       if (!hits.length) coverage.push(`Citation [${id}] had no matching passages in the searched sections.`);
     }
