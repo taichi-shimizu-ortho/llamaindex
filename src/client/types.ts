@@ -4,8 +4,6 @@ import type { JifQuartile } from "../shared/journalMetrics.js";
 export interface Status {
   hasApiKey: boolean;
   missingKeys: string[];
-  llmModel: string;
-  llmLabel: string;
   embedProvider?: "embeddinggemma" | "openai";
   embedModel?: string;
   embedLabel?: string;

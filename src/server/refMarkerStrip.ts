@@ -135,3 +135,10 @@ export function canonicalLlmParagraphMap(article: Article): Map<string, string> 
   walk(article.sections ?? []);
   return map;
 }
+
+// 段落の LLM 向け本文。除去するマーカーが無い段落は undefined。
+export function llmTextOf(text: string | undefined, lookup: Map<string, string>): string | undefined {
+  if (!text || !lookup.size) return undefined;
+  const stripped = lookup.get(normalizeSpace(text));
+  return stripped && stripped !== text ? stripped : undefined;
+}

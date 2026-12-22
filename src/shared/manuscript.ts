@@ -3,8 +3,11 @@ export type ReviewMode = typeof REVIEW_MODES[number];
 export type ManuscriptSection = "intro" | "methods" | "results" | "discussion" | "tables" | "figures" | "conclusion";
 
 export interface ManuscriptBlock {
+  /** Word paragraph (P12) or table row (T1R3). */
   location: string;
   text: string;
+  /** Sentences in order, each with the reference numbers it cites. */
+  sentences: { text: string; citations: string[] }[];
 }
 
 export interface Manuscript {
@@ -54,46 +57,38 @@ export interface RetrievalResult {
   request_id: string;
   claim_id: string | null;
   mode: RetrievalMode;
-  search_status: "evidence_returned" | "no_relevant_evidence" | "retrieval_failed";
+  search_status: "evidence_returned" | "no_relevant_evidence" | "not_searched" | "retrieval_failed";
   source_checks: CitationCheck[];
   evidence: Evidence[];
   coverage_notes: string[];
 }
 
-export interface ReviewClaim {
-  claim_id: string;
+/** One sentence to check, or one Results paragraph to discuss, with the passages found for it. */
+export interface ReviewTarget {
+  /** P30.S1, or P30 for a whole paragraph. */
   location: string;
-  original_text: string;
-  assertion: string;
-  kind: "external" | "present_study" | "comparison" | "interpretation";
-  cited_source_ids: string[];
-}
-
-export interface ClaimReview extends ReviewClaim {
-  verdict: "supported" | "partially_supported" | "contradicted" | "not_verifiable";
-  rationale: string;
-  evidence_ids: string[];
-  internal_locators: string[];
-  suggested_revision: string | null;
-  candidate_evidence_ids: string[];
-}
-
-export interface DraftSupport {
   text: string;
+  citations: string[];
+  search_status: RetrievalResult["search_status"];
+  source_checks: CitationCheck[];
+  /** Labels in ManuscriptEvidence.evidence. */
   evidence_ids: string[];
-  internal_locators: string[];
 }
 
-export interface ManuscriptReviewResult {
+/** Everything the browser LLM needs for one Word paragraph. No model is called to build it. */
+export interface ManuscriptEvidence {
   mode: ReviewMode;
-  collection?: LiteratureCollection;
+  collection: LiteratureCollection;
   title: string;
-  model: string;
-  ledger: ClaimReview[];
-  draft: string | null;
-  support_map: DraftSupport[];
-  unresolved: string[];
-  retrievals: RetrievalResult[];
+  location: string;
+  targets: ReviewTarget[];
+  /** Passages labelled E1, E2, … in order of first use. */
+  evidence: Evidence[];
+  /** Numbered references that this paragraph cites. */
+  references: Record<string, string>;
+  /** Methods, Results, tables and figure legends. Empty for the Introduction. */
+  study: { section: ManuscriptSection; blocks: { location: string; text: string }[] }[];
+  notes: string[];
 }
 
 export type ReviewScope = "cited_only" | "cited_and_related";

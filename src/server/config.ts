@@ -75,7 +75,6 @@ export const PATHS = {
   rxfp1MarkdownDir: process.env.RXFP1_MD_SOURCE_DIR || path.join(OBSIDIAN, "10_article", "RXFP1"),
   rxfp1StorageTs: process.env.RXFP1_STORAGE_ALL_DIR || path.join(BASE, "storage_all_ts"),
   rxfp1StoragePython: process.env.RXFP1_PYTHON_STORAGE_DIR || path.join(BASE, "storage_all"),
-  manuscriptReader: path.join(ROOT, "scripts", "read-manuscript.py"),
   manuscriptPython: process.env.MANUSCRIPT_PYTHON || (process.platform === "win32"
     ? path.join(ROOT, ".venv", "Scripts", "python.exe") : path.join(ROOT, ".venv", "bin", "python")),
   referenceOutputDir: path.join(BASE, "reference_sets"),
@@ -99,9 +98,8 @@ export const PATHS = {
 export type EmbedProvider = "embeddinggemma" | "openai";
 
 export const MODELS = {
-  // 回答生成は Claude（ANTHROPIC_API_KEY）。翻訳は OpenAI（OPENAI_API_KEY）。
+  // RAG と原稿レビューの回答は API で作らず、ブラウザの LLM に貼り付けて得る。翻訳は OpenAI（OPENAI_API_KEY）。
   // 埋め込みは EMBED_PROVIDER で切替可能（既定: embeddinggemma。openai に戻すときは .env に EMBED_PROVIDER=openai）。
-  llm: "claude-sonnet-5-5",
   embed: "text-embedding-3-small",
   embedBiomed: process.env.EMBEDDINGGEMMA_MODEL_NAME || "embeddinggemma-biomed-Q8_0",
   rxfp1Embed: "text-embedding-3-large",
