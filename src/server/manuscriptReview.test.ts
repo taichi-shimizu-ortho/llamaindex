@@ -9,11 +9,14 @@ process.env.OBSIDIAN_DIR = testDirectory;
 // 正本（article-ingest）も一時フォルダを見る。実データ（Dropbox の箱）を読まない。
 process.env.ARTICLE_JSON_DATA_HOME = path.join(testDirectory, "article-json");
 process.env.MANUSCRIPT_LITERATURE_FILE = "";
+// 動いているローカルの埋め込みサーバーを使わない。ベクトルは必要なテストで渡す。
+process.env.EMBED_PROVIDER = "openai";
 after(() => fs.rmSync(testDirectory, { recursive: true, force: true }));
 
 const { PATHS } = await import("./config.js");
 const { collectManuscriptEvidence, parseReviewRequest } = await import("./manuscriptReview.js");
 const { loadLiterature, retrieveLiterature } = await import("./literatureEvidence.js");
+const { writeLibrary } = await import("./library.js");
 const { manuscriptPrompt } = await import("../shared/manuscriptPrompt.js");
 
 const passage = "Implant wear was observed in 4 of 20 hips after example surgery.";
@@ -22,6 +25,13 @@ fs.writeFileSync(path.join(PATHS.articleOutputDir, "Doe2020.json"), JSON.stringi
   id: "Doe2020", title: "Example implant outcomes", authors: ["Jane Doe"], year: "2020", doi: "10.1234/example", createdAt: "", articleType: "original",
   sections: [{ title: "Results", type: "results", paragraphs: [passage], subsections: [] }],
 }));
+
+// 原稿のフォルダ「Fixture」に論文を入れる。
+const fileInFolder = (...ids: string[]) => writeLibrary({
+  folders: [{ id: "F1", name: "Fixture", parentId: null, createdAt: "" }, { id: "F2", name: "Child", parentId: "F1", createdAt: "" }],
+  assignments: Object.fromEntries(ids.map((id) => [id, "F1"])),
+});
+fileInFolder("Doe2020");
 
 const block = (location: string, ...sentences: [string, string[]][]) => ({
   location, text: sentences.map(([text]) => text).join(" "), sentences: sentences.map(([text, citations]) => ({ text, citations })),
@@ -39,7 +49,7 @@ const manuscript = {
   },
 };
 const collect = (mode: string, location: string, scope = "cited_only") =>
-  collectManuscriptEvidence(parseReviewRequest({ manuscript, mode, scope, location }));
+  collectManuscriptEvidence(parseReviewRequest({ manuscript, mode, scope, location, folderId: "F1" }));
 
 test("collects the passages of the cited works for each sentence, without calling a model", async () => {
   const review = await collect("intro_fact_check", "P1");
@@ -56,9 +66,9 @@ test("collects the passages of the cited works for each sentence, without callin
 test("writes a prompt whose labels match the passages on screen", async () => {
   const review = await collect("intro_fact_check", "P1");
   const prompt = manuscriptPrompt(review);
-  assert.ok(prompt.includes("[P1.S1] Implant wear occurs after example surgery (1, 2).\n- 引用 [1] の抜粋: E1\n- 引用 [2] の抜粋: なし（手元のライブラリにない）"));
+  assert.ok(prompt.includes("[P1.S1] Implant wear occurs after example surgery (1, 2).\n- 引用 [1] の抜粋: E1\n- 引用 [2] の抜粋: なし（この原稿のフォルダにない）"));
   assert.ok(prompt.includes("[P1.S3] We tested this.\n- 引用: なし"));
-  assert.ok(prompt.includes("- [2] Roe R. Missing work. J Test. 2021;1:1-2.（手元のライブラリにない）"));
+  assert.ok(prompt.includes("- [2] Roe R. Missing work. J Test. 2021;1:1-2.（この原稿のフォルダにない）"));
   assert.ok(prompt.includes(`[E1] 引用文献 [1] | 結果 | Results\n${passage}`));
   assert.equal(prompt.split(passage).length, 2);
   assert.ok(!prompt.includes("## 研究データ（"));
@@ -80,7 +90,7 @@ test("adds the study data for the Discussion and related passages for a draft", 
 });
 
 test("accepts one Word paragraph of the section for the mode", () => {
-  const parse = (location?: string) => parseReviewRequest({ manuscript, mode: "intro_fact_check", scope: "cited_only", location }).location;
+  const parse = (location?: string) => parseReviewRequest({ manuscript, mode: "intro_fact_check", scope: "cited_only", location, folderId: "F1" }).location;
   assert.equal(parse("P2"), "P2");
   for (const location of [undefined, "", "P3", "P99"]) assert.throws(() => parse(location), /Choose one Word paragraph/);
 });
@@ -133,6 +143,12 @@ test("checks a citation against the study's own Results and Methods, not its Int
   ]), ["Graft Outcomes", "Patient Selection"]);
 });
 
+test("treats the second use of a Methods heading as Results", () => {
+  assert.deepEqual(sectionsFound("Repeated2020", "original", [
+    ["methods", "Patients"], ["methods", "Evaluation"], ["methods", "Statistics"], ["methods", "Evaluation"], ["results", "Survivorship"], ["figure", "Figure 1"],
+  ]), ["Evaluation", "Figure 1", "Patients", "Survivorship"]);
+});
+
 test("falls back when a cited work has no Results section", () => {
   assert.deepEqual(sectionsFound("Narrative2020", "review", [["abstract", "Abstract"], ["intro", "Introduction"], ["other", "Graft Biology"], ["conclusion", "Conclusion"]]),
     ["Conclusion", "Graft Biology", "Introduction"]);
@@ -161,6 +177,81 @@ test("removes the cited paper's own reference numbers from the excerpt", () => {
   } finally {
     fs.rmSync(file);
   }
+});
+
+test("finds a reworded result by meaning, and says when embeddings are missing", async () => {
+  const file = path.join(PATHS.articleOutputDir, "Meaning2020.json");
+  const reworded = "Wear was greater when the cup was placed steeply.";
+  fs.writeFileSync(file, JSON.stringify({
+    id: "Meaning2020", title: "Cup position study", authors: ["Jane Doe"], year: "2020", doi: "10.1234/meaning", createdAt: "", articleType: "original",
+    sections: [{ title: "Results", type: "results", paragraphs: ["Surgery time was recorded.", reworded], subsections: [] }],
+  }));
+  fileInFolder("Doe2020", "Meaning2020");
+  try {
+    const request = parseReviewRequest({
+      mode: "intro_fact_check", scope: "cited_only", location: "P1", folderId: "F1",
+      manuscript: { title: "M", notes: [], references: { 1: "doi:10.1234/meaning" }, sections: { intro: [block("P1", ["Inclined sockets erode (1).", ["1"]], ["We tested this.", []])] } },
+    });
+    const embedded: string[] = [];
+    const services = {
+      embedQuery: async (text: string) => { embedded.push(text); return [1, 0]; },
+      passageVectors: async () => (_section: string, text: string) => [text === reworded ? [1, 0.1] : [0, 1]],
+    };
+    const found = await collectManuscriptEvidence(request, services);
+    assert.equal(found.evidence[0].excerpt, reworded);
+    assert.deepEqual(embedded, ["Inclined sockets erode (1)."]);
+
+    assert.deepEqual((await collectManuscriptEvidence(request, undefined)).evidence, []);
+    const missing = await collectManuscriptEvidence(request, { ...services, passageVectors: async () => { throw new Error("down"); } });
+    assert.ok(missing.notes.some((note) => note.startsWith("No embeddings for Meaning2020.")));
+    const down = await collectManuscriptEvidence(request, { ...services, embedQuery: async () => { throw new Error("down"); } });
+    assert.ok(down.notes.some((note) => note.startsWith("The local embedding server is unavailable.")));
+  } finally {
+    fileInFolder("Doe2020");
+    fs.rmSync(file);
+  }
+});
+
+test("searches only the folder of the manuscript, and names a cited paper filed elsewhere", async () => {
+  const file = path.join(PATHS.articleOutputDir, "Outside2020.json");
+  fs.writeFileSync(file, JSON.stringify({
+    id: "Outside2020", title: "Implant wear elsewhere", authors: ["Jane Doe"], year: "2020", doi: "10.1234/outside", createdAt: "", articleType: "original",
+    sections: [{ title: "Results", type: "results", paragraphs: ["Implant wear occurred after example surgery elsewhere."], subsections: [] }],
+  }));
+  const request = parseReviewRequest({
+    mode: "intro_fact_check", scope: "cited_and_related", location: "P1", folderId: "F1",
+    manuscript: { title: "M", notes: [], references: { 1: "doi:10.1234/outside" }, sections: { intro: [block("P1", ["Implant wear occurs after example surgery (1).", ["1"]])] } },
+  });
+  const asked: [string, boolean | undefined][] = [];
+  const services = {
+    embedQuery: async () => [1, 0],
+    passageVectors: async (id: string, cachedOnly?: boolean) => { asked.push([id, cachedOnly]); return undefined; },
+  };
+  try {
+    const review = await collectManuscriptEvidence(request, services);
+    assert.deepEqual(review.evidence.map((record) => record.article_id), ["Doe2020"]);
+    assert.deepEqual(review.targets[0].source_checks.map((check) => check.status), ["not_indexed"]);
+    assert.deepEqual(asked, [["Doe2020", true]]);
+    assert.ok(review.notes.some((note) => note.startsWith('Citation [1] is in the library but not in the folder "Fixture".')));
+    assert.ok(review.notes.some((note) => note.startsWith("1 papers in the folder have no embeddings yet")));
+  } finally {
+    fs.rmSync(file);
+  }
+  await assert.rejects(collectManuscriptEvidence({ ...request, folderId: "Gone" }), /folder was not found/);
+  assert.throws(() => parseReviewRequest({ manuscript, mode: "intro_fact_check", scope: "cited_only", location: "P1" }), /Choose the library folder/);
+});
+
+test("reuses the loaded literature until a file changes", () => {
+  const first = loadLiterature().sources;
+  assert.equal(loadLiterature().sources[0], first[0]);
+  const file = path.join(PATHS.articleOutputDir, "Added2020.json");
+  fs.writeFileSync(file, JSON.stringify({ id: "Added2020", title: "Added", authors: [], year: "2020", doi: "10.1234/added", createdAt: "", sections: [] }));
+  try {
+    assert.ok(loadLiterature().sources.some((source) => source.id === "Added2020"));
+  } finally {
+    fs.rmSync(file);
+  }
+  assert.ok(!loadLiterature().sources.some((source) => source.id === "Added2020"));
 });
 
 test("gives Results text room before a second Methods paragraph or figure legend", () => {

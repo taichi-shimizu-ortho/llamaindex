@@ -862,6 +862,26 @@ export function loadArticleSet(id: string): ArticleSet {
   return JSON.parse(fs.readFileSync(articleSetPath(safeId), "utf-8")) as ArticleSet;
 }
 
+export interface CatalogArticle {
+  id: string;
+  canonical?: CanonicalEntry;
+  // 返した物は使い回すことがあるので、書き換えない
+  load: () => ArticleSet;
+}
+
+// 全論文をまとめて読むときに使う。loadArticleSet や canonicalEntryFor を論文ごとに呼ぶと、
+// そのたびに全ファイルの更新時刻を調べるので、論文数の 2 乗の時間がかかる。
+export function catalogArticles(): CatalogArticle[] {
+  return [...catalog().values()].map((entry) => entry.source === "canonical"
+    ? { id: entry.id, canonical: entry.canonical, load: () => projectCanonical(entry.canonical, entry.id) }
+    : { id: entry.id, load: () => entry.legacy.set });
+}
+
+// 論文のファイルが変わらない限り、同じ 2 つの配列を返す。読み込んだ結果を使い回せるかの判定に使う。
+export function catalogVersion(): readonly [unknown, unknown] {
+  return [legacyEntries(), canonicalEntries()];
+}
+
 export function readCatalogArticleSets(ids: ReadonlySet<string>): ArticleSet[] {
   return [...catalog().values()].filter((entry) => ids.has(entry.id))
     .map((entry) => entry.source === "canonical"

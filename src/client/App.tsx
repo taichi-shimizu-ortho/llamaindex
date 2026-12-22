@@ -320,7 +320,7 @@ export function App() {
           />
         </div>
         <div className="screen" hidden={screen !== "manuscript"}>
-          <ManuscriptScreen rxfp1Available={rxfp1Articles.length > 0} />
+          <ManuscriptScreen articleSets={articleSets} library={library} />
         </div>
       </main>
     </div>

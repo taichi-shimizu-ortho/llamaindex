@@ -42,7 +42,7 @@ test("extracts the review sections, sentences and citations of a Word manuscript
     { text: "Known (1, 3-5).", citations: ["1", "3", "4", "5"] }, { text: "Unknown so far.", citations: [] },
   ]);
   assert.equal(manuscript.references["2"], "Author A. Title 2. J Test. 2020;1:1-2.");
-  assert.deepEqual(parseReviewRequest({ manuscript, mode: "discussion_verify", scope: "cited_only", location: "P15" }).manuscript, manuscript);
+  assert.deepEqual(parseReviewRequest({ manuscript, mode: "discussion_verify", folderId: "F1", scope: "cited_only", location: "P15" }).manuscript, manuscript);
 });
 
 test("reports conversion warnings and unreadable files", async () => {

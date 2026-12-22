@@ -35,7 +35,7 @@ const STATUS: Record<CitationCheck["status"], string> = {
   resolved: "本文あり",
   abstract_only: "抄録だけ",
   full_text_unavailable: "本文なし",
-  not_indexed: "手元のライブラリにない",
+  not_indexed: "この原稿のフォルダにない",
   ambiguous: "同じ文献を特定できない",
   unmapped: "文献リストにない",
 };

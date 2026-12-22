@@ -1,10 +1,9 @@
 // Read-only retrieval over the configured local literature. Keep quotations and locators
 // server-owned so generation can only link to records that were actually retrieved.
 import { createHash } from "node:crypto";
-import { canonicalEntryFor, listArticleSets, loadArticleSet, type ArticleSet } from "./articleHarvester.js";
-import { readReferenceSets } from "./referenceHarvester.js";
-import type { CitationCheck, Evidence, LiteratureCollection, RetrievalMode, RetrievalResult } from "../shared/manuscript.js";
-import { rxfp1DocumentIds } from "./library.js";
+import { canonicalEntryFor, catalogArticles, catalogVersion, type ArticleSet } from "./articleHarvester.js";
+import { readReferenceSets, referenceSetsStamp } from "./referenceHarvester.js";
+import type { CitationCheck, Evidence, RetrievalMode, RetrievalResult } from "../shared/manuscript.js";
 import { isRxfp1Article } from "../shared/rxfp1.js";
 import { rxfp1PassageKey, rxfp1PassageText, rxfp1Similarity, type Rxfp1Index } from "./rxfp1Index.js";
 import { canonicalLlmParagraphMap, llmTextOf } from "./refMarkerStrip.js";
@@ -16,6 +15,9 @@ interface SemanticEvidence {
   index: Rxfp1Index;
   query?: Float32Array;
 }
+
+/** Similarity of the request's query to one passage, or undefined when the passage has no vector. */
+export type PassageSimilarity = (articleId: string, section: string, text: string, isTable: boolean) => number | undefined;
 
 interface Passage {
   text: string;
@@ -85,7 +87,12 @@ function markBackground(passages: Passage[], review: boolean): Passage[] {
 }
 
 function passagesOf(sections: Section[], articleType?: ArticleSet["articleType"], pdf = false): Passage[] {
-  const groups = sections.map((section) => sectionGroup(section.type, section.title));
+  // Journals without a Results heading can use one heading twice, e.g. "Radiological evaluation" for the
+  // method and again for its findings. Both arrive typed as Methods, and the second one is the Results.
+  const titles = sections.map((section) => section.title.trim().toLowerCase());
+  const repeated = (index: number) => sections[index].type === "methods" && titles.indexOf(titles[index]) < index
+    && !/\bmethods?\b/.test(titles[index]);
+  const groups = sections.map((section, index) => repeated(index) ? "results" : sectionGroup(section.type, section.title));
   const discussion = groups.lastIndexOf("discussion");
   const firstBody = groups.findIndex(bodyText);
   // Some journals give Methods and Results only descriptive headings (type "other"), all before the Discussion.
@@ -101,7 +108,7 @@ function passagesOf(sections: Section[], articleType?: ArticleSet["articleType"]
     return pieces.flatMap(({ title, paragraphs }, subIndex) => {
       if (title && excluded.test(title)) return [];
       const sectionTitle = section.title || section.type;
-      const group = sectionGroup(section.type, title || sectionTitle);
+      const group = repeated(sectionIndex) ? "results" : sectionGroup(section.type, title || sectionTitle);
       const study = /^(?:results|methods|materials\|methods|table|figure)$/.test(group)
         || (/^(?:other|body)$/.test(group) && unlabelledStudy(sectionIndex));
       const type = articleType === "review" ? "secondary_summary"
@@ -140,17 +147,6 @@ function sourceFromSet(set: ArticleSet): Source {
   };
 }
 
-function readCatalog<T>(items: { id: string }[], load: (id: string) => T, label: string, errors: string[]): T[] {
-  return items.flatMap(({ id }) => {
-    try {
-      return [load(id)];
-    } catch {
-      errors.push(`Could not read ${label}/${id}.json.`);
-      return [];
-    }
-  });
-}
-
 function hasBody(source: Source): boolean {
   return source.passages.some((p) => bodyText(p.group));
 }
@@ -174,23 +170,27 @@ function bestCopies(sources: Source[]): Source[] {
   return [...byWork.values()];
 }
 
-export function loadLiterature(collection: LiteratureCollection = "current") {
+interface Library {
+  sources: Source[];
+  /** Abstracts of the references of each article. */
+  abstracts: { articleId: string; sources: Source[] }[];
+  errors: string[];
+}
+
+function readLibraryFiles(): Library {
   const errors: string[] = [];
-  const selected = collection === "current" ? undefined : rxfp1DocumentIds();
-  const includes = (id: string) => !selected || selected.has(id);
-  if (selected && !selected.size) errors.push("The current RXFP1 folder has no assigned articles.");
-  const sources: Source[] = [];
   // 正本の射影と article_sets/ を合わせた目録から読む（articleHarvester.ts の catalog）
-  for (const set of readCatalog<ArticleSet>(listArticleSets(), loadArticleSet, "article_sets", errors)) {
-    if (!includes(set?.id)) continue;
+  const sources = catalogArticles().flatMap(({ id, load }) => {
     try {
-      sources.push(sourceFromSet(set));
+      return [sourceFromSet(load())];
     } catch {
-      errors.push(`Could not extract article ${set?.id ?? "(unknown ID)"}.`);
+      errors.push(`Could not extract article ${id}.`);
+      return [];
     }
-  }
-  const abstractSources = readReferenceSets((message) => errors.push(message)).filter((set) => includes(set?.id)).flatMap((set) =>
-    (Array.isArray(set?.records) ? set.records : []).flatMap((record): Source[] => {
+  });
+  const abstracts = readReferenceSets((message) => errors.push(message)).map((set) => ({
+    articleId: set?.id,
+    sources: (Array.isArray(set?.records) ? set.records : []).flatMap((record): Source[] => {
       const meta = record?.pubmed;
       if (!meta?.title || !meta.abstract?.trim() || !meta.pmid) return [];
       return [{
@@ -200,8 +200,30 @@ export function loadLiterature(collection: LiteratureCollection = "current") {
           paragraphs: [meta.abstract], subsections: [] }]),
       }];
     }),
-  );
-  return { sources, abstractSources: bestCopies(abstractSources), errors };
+  }));
+  return { sources, abstracts, errors };
+}
+
+let libraryCache: { version: readonly unknown[]; library: Library } | undefined;
+
+// 全文献の読み込みと語の切り出しは数秒かかるので、ファイルが変わらない限り使い回す。
+function library(): Library {
+  const version = [...catalogVersion(), referenceSetsStamp()];
+  if (!libraryCache || version.some((part, i) => part !== libraryCache!.version[i])) {
+    libraryCache = { version, library: readLibraryFiles() };
+  }
+  return libraryCache.library;
+}
+
+/** The whole library, or only the given articles and the abstracts of their references. */
+export function loadLiterature(articleIds?: ReadonlySet<string>) {
+  const { sources, abstracts, errors } = library();
+  const includes = (id: string) => !articleIds || articleIds.has(id);
+  return {
+    sources: sources.filter((source) => includes(source.id)),
+    abstractSources: bestCopies(abstracts.filter((set) => includes(set.articleId)).flatMap((set) => set.sources)),
+    errors: [...errors, ...(articleIds && !articleIds.size ? ["The folder has no papers."] : [])],
+  };
 }
 
 function nearYear(reference: string, year: string): boolean {
@@ -264,16 +286,23 @@ function resolveCitation(citation: Citation, sources: Source[]): { check: Citati
   return { check, source };
 }
 
-function rank(query: string, sources: Source[], limit: number, perPaper: number, semantic?: SemanticEvidence) {
+function rxfp1PassageSimilarity(semantic?: SemanticEvidence) {
+  const query = semantic?.query;
+  return query && (({ id }: Source, { locator, text }: Passage) => {
+    const vector = semantic.index.vectors.get(rxfp1PassageKey(id, locator.section, locator.subsection ?? "", text));
+    return vector && rxfp1Similarity(query, vector);
+  });
+}
+
+function rank(query: string, sources: Source[], limit: number, perPaper: number,
+  similarity?: (source: Source, passage: Passage) => number | undefined) {
   const candidates = sources.flatMap((source) => source.passages.filter((p) => !p.background).map((passage) => ({ source, passage })));
   const boost = (p: Passage) => /^(?:results|table|figure)$/.test(p.group) ? 1.15 : 1;
   const lexical = rankByText(query, candidates, ({ passage }) => passage.terms, ({ passage }) => boost(passage));
-  const queryVector = semantic?.query;
-  const dense = !queryVector ? [] : candidates.flatMap((item) => {
-    const { source, passage } = item;
-    const { section, subsection } = passage.locator;
-    const vector = semantic.index.vectors.get(rxfp1PassageKey(source.id, section, subsection ?? "", passage.text));
-    return vector ? [{ item, score: rxfp1Similarity(queryVector, vector) * boost(passage) }] : [];
+  const dense = !similarity ? [] : candidates.flatMap((item) => {
+    // Extraction can leave a word or two as a paragraph, and such fragments get unreliable similarities.
+    const score = item.passage.terms.size < 3 ? undefined : similarity(item.source, item.passage);
+    return score === undefined ? [] : [{ item, score: score * boost(item.passage) }];
   }).sort((a, b) => b.score - a.score);
   const ranked = fusePassageRanks(lexical, dense, Math.max(30, limit * 5));
   const hits = new Set<(typeof candidates)[number]>();
@@ -341,11 +370,21 @@ function evidenceRecord(request: RetrievalRequest, { source, passage }: ReturnTy
   };
 }
 
+/** Articles with body text that these reference numbers point to. */
+export function citedArticleIds(corpus: ReturnType<typeof loadLiterature>, ids: Iterable<string>, references: Record<string, string>): string[] {
+  const catalogue = [...corpus.sources, ...corpus.abstractSources];
+  return [...new Set([...new Set(ids)].flatMap((id) => {
+    const { check, source } = resolveCitation({ source_id: id, reference: references[id] || null }, catalogue);
+    return source && check.status === "resolved" ? [source.id] : [];
+  }))];
+}
+
 export function retrieveLiterature(
   corpus: ReturnType<typeof loadLiterature>,
   request: RetrievalRequest,
   references: Record<string, string>,
   semantic?: SemanticEvidence,
+  similarity?: PassageSimilarity,
 ): RetrievalResult {
   const evidence: Evidence[] = [];
   const sourceChecks: CitationCheck[] = [];
@@ -360,6 +399,9 @@ export function retrieveLiterature(
   }
   const query = [request.query, request.scope].filter(Boolean).join(" ");
   const citedWorks = new Set<string>();
+  const legacy = rxfp1PassageSimilarity(semantic);
+  const local = similarity
+    && (({ id }: Source, { locator, text, group }: Passage) => similarity(id, locator.section, text, group === "table"));
   if (request.mode !== "search_literature") {
     const catalogue = [...corpus.sources, ...corpus.abstractSources];
     for (const id of new Set(request.cited_source_ids)) {
@@ -367,15 +409,15 @@ export function retrieveLiterature(
       sourceChecks.push(check);
       if (!source) continue;
       citedWorks.add(identity(source));
-      const hits = rank(query, [source], 4, 4, semantic);
+      const hits = rank(query, [source], 4, 4, local ?? legacy);
       for (const hit of hits) evidence.push(evidenceRecord(request, hit, "cited_source", id));
       if (!hits.length) coverage.push(`Citation [${id}] had no matching passages in the searched sections.`);
     }
   }
   if (request.mode !== "verify_cited_sources") {
     const broader = bestCopies(corpus.sources).filter((source) => hasBody(source) && !citedWorks.has(identity(source)));
-    coverage.push(`Related search covered ${broader.length} locally indexed works with body text.`);
-    for (const hit of rank(query, broader, 6, 2, semantic)) evidence.push(evidenceRecord(request, hit, "broader_search", hit.source.id));
+    coverage.push(`Related search covered ${broader.length} other papers with body text.`);
+    for (const hit of rank(query, broader, 6, 2, legacy ?? local)) evidence.push(evidenceRecord(request, hit, "broader_search", hit.source.id));
   }
   // Checking only the intended citations searches nothing when the claim has none.
   const searched = request.mode !== "verify_cited_sources" || request.cited_source_ids.length > 0;

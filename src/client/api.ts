@@ -17,7 +17,7 @@ import type {
   ZoteroStatus,
   ZoteroSyncReport,
 } from "./types.js";
-import type { LiteratureCollection, Manuscript, ManuscriptEvidence, ReviewMode, ReviewScope } from "../shared/manuscript.js";
+import type { Manuscript, ManuscriptEvidence, ReviewMode, ReviewScope } from "../shared/manuscript.js";
 
 // APIサーバが落ちているとViteのdevサーバがHTMLを返すため、JSON以外は
 // 「APIに接続できていない」として扱い、パース失敗の不明なエラーにしない。
@@ -143,8 +143,8 @@ export const api = {
   readManuscript: (file: File) => requestJson<Manuscript>("/api/manuscript/read", {
     method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
   }),
-  manuscriptEvidence: (manuscript: Manuscript, mode: ReviewMode, scope: ReviewScope, location: string, collection: LiteratureCollection) =>
-    postJson<ManuscriptEvidence>("/api/manuscript/evidence", { manuscript, mode, scope, location, collection }),
+  manuscriptEvidence: (manuscript: Manuscript, mode: ReviewMode, scope: ReviewScope, location: string, folderId: string) =>
+    postJson<ManuscriptEvidence>("/api/manuscript/evidence", { manuscript, mode, scope, location, folderId }),
   saveManuscriptReview: (markdown: string, location: string) =>
     postJson<{ file: string }>("/api/manuscript/save", { markdown, location }),
 

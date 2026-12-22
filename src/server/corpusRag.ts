@@ -203,7 +203,10 @@ async function paperIndexCachedOnly(id: string, provider: EmbedProvider): Promis
   const paragraphs = paragraphsOf(set);
   if (!paragraphs.length) throw new Error("No main text to search (abstracts are not indexed)");
   const embeddings = cachedCorpusEmbeddings(id, set.title, paragraphs.map((p) => p.text), provider) ?? [];
-  return { set, mtimeMs, paragraphs, embeddings };
+  const index = { set, mtimeMs, paragraphs, embeddings };
+  // 全部そろっているときだけ覚える。paperIndex がこれを見て、埋め込みを作らずに済ませないようにする。
+  if (embeddings.length) cache.set(key, Promise.resolve(index));
+  return index;
 }
 
 // 論文JSONが再取り込みで更新されたら（mtime が変われば）作り直す。
@@ -219,6 +222,23 @@ async function paperIndex(id: string, provider: EmbedProvider): Promise<PaperInd
   cache.set(key, next);
   next.catch(() => cache.delete(key));
   return next;
+}
+
+export type PassageVectors = (section: string, text: string, isTable: boolean) => number[][];
+
+// 原稿レビュー用。論文 1 本の段落のベクトルを引く関数を返す。RAG 画面と同じ索引を使い、無ければ
+// ローカルの EmbeddingGemma で作って保存する（cachedOnly なら作らずに undefined を返す）。
+// 長い表は索引では分かれているので、全部の束を返す。
+export async function passageVectors(id: string, cachedOnly = false): Promise<PassageVectors | undefined> {
+  const { paragraphs, embeddings } = await (cachedOnly ? paperIndexCachedOnly : paperIndex)(id, "embeddinggemma");
+  if (!embeddings.length) return undefined;
+  const keyOf = (section: string, text: string, isTable: boolean) => isTable ? `table:${section}` : normalized(cleanText(text, "other"));
+  const vectors = new Map<string, number[][]>();
+  paragraphs.forEach(({ section, text, group }, i) => {
+    const key = keyOf(section, text, group === "table");
+    vectors.set(key, [...(vectors.get(key) ?? []), embeddings[i]]);
+  });
+  return (section, text, isTable) => vectors.get(keyOf(section, text, isTable)) ?? [];
 }
 
 // 埋め込みAPIを叩きすぎないよう、論文ごとの索引作成は数本ずつ並べて走らせる。

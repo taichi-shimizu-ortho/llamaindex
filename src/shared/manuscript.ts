@@ -78,7 +78,8 @@ export interface ReviewTarget {
 /** Everything the browser LLM needs for one Word paragraph. No model is called to build it. */
 export interface ManuscriptEvidence {
   mode: ReviewMode;
-  collection: LiteratureCollection;
+  /** The library folder that was searched. */
+  folder: { id: string; name: string };
   title: string;
   location: string;
   targets: ReviewTarget[];
@@ -92,4 +93,3 @@ export interface ManuscriptEvidence {
 }
 
 export type ReviewScope = "cited_only" | "cited_and_related";
-export type LiteratureCollection = "current" | "rxfp1" | "rxfp1_combined";
