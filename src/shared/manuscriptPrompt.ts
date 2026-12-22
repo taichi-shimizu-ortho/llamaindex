@@ -10,6 +10,9 @@ const COMMON = [
 const CHECK = [
   "「確認する文」を 1 文ずつ、独立に確かめられる主張に分けて判定してください。判定は、支持 / 一部支持 / 矛盾 / 確認できない / 対象外（目的や仮説だけの文）のどれかです。",
   "引用のある文は、**その文が引用している文献の抜粋**だけで判定してください。どの引用がどの主張を支えるかも示してください。「関連文献」の抜粋は引用の代わりにならないので、判定に使わず、引用の候補として別に挙げてください。",
+  "引用文献の抜粋は、その論文自身の Results（表・図の説明を含む）と Methods に絞ってあります。Introduction と Discussion は入れていません。本文がない文献は Abstract、Results の節がない総説は本文から選んでいます。",
+  "結果についての主張は、結果の抜粋で判定してください。「方法」の抜粋は、対象・手技・評価法・定義についての主張にだけ使ってください。他の論文の成績をまとめた表は、その論文自身の結果として扱わないでください。",
+  "「総説」の抜粋で支持できるときは、二次的な根拠であることを書き、原著の引用に替えるべきかを述べてください。引用文献に該当する抜粋がないときは「確認できない」とし、その文献の背景説明や考察だけを引用していないか、本文での確認を勧めてください。",
   "引用のない文は、文献で確かめるべき主張なら「確認できない」とし、引用が必要かどうかを述べてください。検索して見つからなかった、とは書かないでください。",
 ];
 const CHECK_STUDY = "この研究自身の結果や方法に関する主張は「研究データ」と照らし、[P40] や [T1R3] のように場所を示してください。数値の食い違い、裏付けのない機序、触れられていない限界も指摘してください。";
@@ -37,15 +40,21 @@ const STATUS: Record<CitationCheck["status"], string> = {
   unmapped: "文献リストにない",
 };
 
+const KIND: Partial<Record<Evidence["evidence_type"], string>> = {
+  primary_result: "結果", methods: "方法", author_interpretation: "著者の解釈", secondary_summary: "総説",
+};
+
 function targetBlock(target: ReviewTarget, evidence: Map<string, Evidence>, drafting: boolean): string {
   const lines = [`[${target.location}] ${target.text}`];
-  if (!drafting) lines.push(`- 引用: ${target.citations.map((id) => `[${id}]`).join(" ") || "なし"}`);
-  const labels = (origin: Evidence["retrieval_origin"]) =>
-    target.evidence_ids.filter((id) => evidence.get(id)?.retrieval_origin === origin).join(", ");
-  const cited = labels("cited_source");
-  const related = labels("broader_search");
-  if (cited) lines.push(`- 引用文献の抜粋: ${cited}`);
-  else if (target.citations.length) lines.push("- 引用文献の抜粋: なし（手元の資料では確認できない）");
+  const labels = (match: (record: Evidence) => boolean) =>
+    target.evidence_ids.filter((id) => match(evidence.get(id)!)).join(", ");
+  if (!drafting && !target.citations.length) lines.push("- 引用: なし");
+  for (const { source_id, status } of target.source_checks) {
+    // どの引用に抜粋がないかを、引用ごとに示す。まとめると、抜粋のない引用が見えなくなる。
+    const found = labels((record) => record.retrieval_origin === "cited_source" && record.source_id === source_id);
+    lines.push(`- 引用 [${source_id}] の抜粋: ${found || (status === "resolved" || status === "abstract_only" ? "該当なし" : `なし（${STATUS[status]}）`)}`);
+  }
+  const related = labels((record) => record.retrieval_origin === "broader_search");
   if (related) lines.push(`- 関連文献の抜粋: ${related}`);
   return lines.join("\n");
 }
@@ -54,7 +63,7 @@ function evidenceBlock(record: Evidence): string {
   const source = record.retrieval_origin === "cited_source" ? `引用文献 [${record.source_id}]`
     : `関連文献: ${[record.title, record.year].filter(Boolean).join(", ")}`;
   const { section, subsection } = record.locator;
-  return `[${record.evidence_id}] ${source} | ${[section, subsection].filter(Boolean).join(" / ")}\n${record.excerpt}`;
+  return `[${record.evidence_id}] ${[source, KIND[record.evidence_type], [section, subsection].filter(Boolean).join(" / ")].filter(Boolean).join(" | ")}\n${record.excerpt}`;
 }
 
 /** Pass one target location to ask about a single sentence of a long paragraph. */

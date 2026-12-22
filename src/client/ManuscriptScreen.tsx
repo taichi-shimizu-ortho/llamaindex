@@ -205,7 +205,7 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
             </div>
             {selected && <blockquote>{selected.text}</blockquote>}
             <p className="panel-note">
-              {Object.keys(manuscript.references).length} numbered references. Passages are found on this computer, without the Claude API.
+              {Object.keys(manuscript.references).length} numbered references. Passages are found on this computer, without the Claude API. They come from the Results and Methods of each paper, not its Introduction or Discussion.
               {collection !== "current" && (scope === "cited_and_related" || mode === "discussion_draft")
                 && " RXFP1 related search sends focused search terms to the configured OpenAI embeddings API."}
             </p>

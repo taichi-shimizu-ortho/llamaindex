@@ -10,7 +10,7 @@ import { hasJapanese, translateToEnglish } from "./llm.js";
 import { articleSetSourcePath, canonicalEntryFor, loadArticleSet, resolveArticleId, type ArticleSet } from "./articleHarvester.js";
 import type { MainArticleType } from "../shared/articleType.js";
 import { parsePassageCitations } from "../shared/citationLabel.js";
-import { canonicalLlmParagraphMap } from "./refMarkerStrip.js";
+import { canonicalLlmParagraphMap, llmTextOf } from "./refMarkerStrip.js";
 import { isRxfp1Article, RXFP1_ARTICLE_PREFIX } from "../shared/rxfp1.js";
 import { isRxfp1Body, loadRxfp1Corpus } from "./rxfp1Corpus.js";
 import { rxfp1DocumentIds } from "./library.js";
@@ -439,12 +439,6 @@ function llmTextLookupFor(articleId: string, cacheMap: Map<string, Map<string, s
   const built = entry ? canonicalLlmParagraphMap(entry.article) : new Map<string, string>();
   cacheMap.set(articleId, built);
   return built;
-}
-
-function llmTextOf(text: string | undefined, lookup: Map<string, string>): string | undefined {
-  if (!text || !lookup.size) return undefined;
-  const stripped = lookup.get(text.replace(/\s+/g, " ").trim());
-  return stripped && stripped !== text ? stripped : undefined;
 }
 
 export interface CorpusRetrieval {
