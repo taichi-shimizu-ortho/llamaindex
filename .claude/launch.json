@@ -12,6 +12,18 @@
       "runtimeExecutable": "env",
       "runtimeArgs": ["PORT=5174", "npm", "run", "dev:client", "--", "--open", "false"],
       "port": 5175
+    },
+    {
+      "name": "voice-api",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["node_modules/cross-env/src/bin/cross-env.js", "PORT=5184", "npm", "run", "server"],
+      "port": 5184
+    },
+    {
+      "name": "voice-web",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["node_modules/cross-env/src/bin/cross-env.js", "PORT=5184", "npm", "run", "dev:client", "--", "--port", "5185", "--open", "false"],
+      "port": 5185
     }
   ]
 }
