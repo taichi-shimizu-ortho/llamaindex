@@ -91,11 +91,20 @@ export function writeLibrary(state: LibraryState): LibraryState {
   return toAppState(store.write(toStoreState(state)));
 }
 
-export function rxfp1DocumentIds(state = readLibrary()): Set<string> {
-  const scope = new Set(state.folders.filter((folder) => folder.name.toLowerCase() === "rxfp1")
-    .flatMap((folder) => [...descendantIds(state, folder.id)]));
+// 指定したフォルダと、その子フォルダに入っている文献。
+function documentIdsIn(state: LibraryState, folderIds: string[]): Set<string> {
+  const scope = new Set(folderIds.flatMap((id) => [...descendantIds(state, id)]));
   return new Set([...Object.keys(state.assignments), ...Object.keys(state.zoteroFolders ?? {})]
     .filter((id) => scope.has(state.assignments[id]) || state.zoteroFolders?.[id]?.some((folder) => scope.has(folder))));
+}
+
+export function rxfp1DocumentIds(state = readLibrary()): Set<string> {
+  return documentIdsIn(state, state.folders.filter((folder) => folder.name.toLowerCase() === "rxfp1").map((folder) => folder.id));
+}
+
+export function folderDocuments(folderId: string, state = readLibrary()): { name: string; ids: Set<string> } | undefined {
+  const folder = state.folders.find((item) => item.id === folderId);
+  return folder && { name: folder.name, ids: documentIdsIn(state, [folder.id]) };
 }
 
 export function createFolder(name: unknown, parentId: unknown): LibraryState {

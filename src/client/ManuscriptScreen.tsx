@@ -3,8 +3,10 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorMessage } from "./api.js";
 import { estimateTokens } from "./copyContext.js";
+import { documentsInFolder, flattenFolders, folderPath, zoteroFoldersOnly } from "./documents.js";
+import type { ArticleSetSummary, LibraryState } from "./types.js";
 import { manuscriptPrompt } from "../shared/manuscriptPrompt.js";
-import { REVIEW_MODES, type LiteratureCollection, type Manuscript, type ManuscriptEvidence, type ReviewMode, type ReviewScope } from "../shared/manuscript.js";
+import { REVIEW_MODES, type Manuscript, type ManuscriptEvidence, type ReviewMode, type ReviewScope } from "../shared/manuscript.js";
 
 const MODE_LABEL: Record<ReviewMode, string> = {
   intro_fact_check: "Introduction fact check",
@@ -56,11 +58,23 @@ function EvidenceView({ review }: { review: ManuscriptEvidence }) {
   );
 }
 
-export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }) {
+// 原稿の題名 → その原稿の文献を入れたフォルダ。1 つの原稿につき 1 つ。
+const FOLDERS_KEY = "manuscriptFolders";
+
+function savedFolders(): Record<string, string> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FOLDERS_KEY) ?? "{}");
+    return saved && typeof saved === "object" ? saved : {};
+  } catch {
+    return {};
+  }
+}
+
+export function ManuscriptScreen({ articleSets, library }: { articleSets: ArticleSetSummary[]; library: LibraryState }) {
   const [manuscript, setManuscript] = useState<Manuscript | null>(null);
   const [mode, setMode] = useState<ReviewMode>("intro_fact_check");
   const [scope, setScope] = useState<ReviewScope>("cited_only");
-  const [collection, setCollection] = useState<LiteratureCollection>("current");
+  const [chosenFolder, setChosenFolder] = useState("");
   const [location, setLocation] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -69,6 +83,11 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
   // 段落の場所ごとの抜粋と、コピーを終えた段落。別の段落に移っても残す。
   const [results, setResults] = useState<Record<string, ManuscriptEvidence>>({});
   const [copied, setCopied] = useState<Set<string>>(new Set());
+  const folders = zoteroFoldersOnly(library.folders);
+  // 消えたフォルダは選ばれていない扱いにする。
+  const folderId = folders.some((folder) => folder.id === chosenFolder) ? chosenFolder : "";
+  const paperCount = folderId ? documentsInFolder(articleSets, library, folderId, true).length : 0;
+  const isRxfp1 = /^rxfp1\b/i.test(folderPath(folders, folderId));
   const target = mode === "intro_fact_check" ? "intro" : mode === "discussion_verify" ? "discussion" : "results";
   const paragraphs = manuscript?.sections[target] ?? [];
   const current = location || (paragraphs[0]?.location ?? "");
@@ -101,7 +120,9 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
     if (!file) return;
     setBusy("Reading Word document…");
     try {
-      setManuscript(await api.readManuscript(file));
+      const next = await api.readManuscript(file);
+      setManuscript(next);
+      setChosenFolder(savedFolders()[next.title] ?? "");
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -111,12 +132,12 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
 
   async function collect(event: FormEvent) {
     event.preventDefault();
-    if (!manuscript || busy) return;
-    setBusy("Finding passages…");
+    if (!manuscript || busy || !folderId) return;
+    setBusy("Finding passages… A cited paper takes about 10 seconds the first time it is searched.");
     setError("");
     setSavedFile("");
     try {
-      const answer = await api.manuscriptEvidence(manuscript, mode, scope, current, collection);
+      const answer = await api.manuscriptEvidence(manuscript, mode, scope, current, folderId);
       setResults((previous) => ({ ...previous, [current]: answer }));
     } catch (error) {
       setError(errorMessage(error));
@@ -178,21 +199,22 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
                     reset();
                   }}>
                   <option value="cited_only">Intended citations only</option>
-                  <option value="cited_and_related">Include related local literature</option>
+                  <option value="cited_and_related">Include other papers in the folder</option>
                 </select>
               </label>
-              {rxfp1Available && (
-                <label className="field">
-                  Literature collection
-                  <select value={collection} disabled={Boolean(busy)} onChange={(event) => {
-                    setCollection(event.target.value as LiteratureCollection);
-                    reset();
-                  }}>
-                    <option value="current">Current library</option>
-                    <option value="rxfp1">RXFP1 folder</option>
-                  </select>
-                </label>
-              )}
+              <label className="field">
+                Library folder
+                <select value={folderId} disabled={Boolean(busy)} onChange={(event) => {
+                  setChosenFolder(event.target.value);
+                  localStorage.setItem(FOLDERS_KEY, JSON.stringify({ ...savedFolders(), [manuscript.title]: event.target.value }));
+                  reset();
+                }}>
+                  <option value="">Choose the folder of this manuscript</option>
+                  {flattenFolders(folders).map(({ folder, depth }) => (
+                    <option value={folder.id} key={folder.id}>{"\u00a0\u00a0".repeat(depth)}{folder.name}</option>
+                  ))}
+                </select>
+              </label>
               <label className="field">
                 Word paragraph
                 <select value={current} disabled={Boolean(busy) || !paragraphs.length} onChange={(event) => select(event.target.value)}>
@@ -205,11 +227,12 @@ export function ManuscriptScreen({ rxfp1Available }: { rxfp1Available: boolean }
             </div>
             {selected && <blockquote>{selected.text}</blockquote>}
             <p className="panel-note">
-              {Object.keys(manuscript.references).length} numbered references. Passages are found on this computer, without the Claude API. They come from the Results and Methods of each paper, not its Introduction or Discussion.
-              {collection !== "current" && (scope === "cited_and_related" || mode === "discussion_draft")
+              {Object.keys(manuscript.references).length} numbered references.
+              {folderId && ` Only the ${paperCount} papers in this folder are searched.`} Passages are found on this computer, without the Claude API. They come from the Results and Methods of each paper, not its Introduction or Discussion.
+              {isRxfp1 && (scope === "cited_and_related" || mode === "discussion_draft")
                 && " RXFP1 related search sends focused search terms to the configured OpenAI embeddings API."}
             </p>
-            <button className="primary" disabled={Boolean(busy) || !paragraphs.length}>
+            <button className="primary" disabled={Boolean(busy) || !paragraphs.length || !folderId}>
               Find passages{current && ` for ${current}`}
             </button>
           </>

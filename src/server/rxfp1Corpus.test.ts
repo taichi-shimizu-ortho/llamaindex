@@ -21,7 +21,7 @@ const { loadRxfp1Index, rxfp1PassageKey, rxfp1VectorPassages, saveRxfp1PaperVect
 const { harvestArticle, listArticleSets } = await import("./articleHarvester.js");
 const { extractCorpusPassages, prepareCorpus } = await import("./corpusRag.js");
 const { loadLiterature, retrieveLiterature } = await import("./literatureEvidence.js");
-const { writeLibrary } = await import("./library.js");
+const { rxfp1DocumentIds, writeLibrary } = await import("./library.js");
 
 const original = "Mouse articular cartilage contained a marker.";
 const markdownText = "The capsular fibrosis improved following the intervention.";
@@ -120,7 +120,7 @@ test("migrates once, reuses equivalent articles, and reads only per-article JSON
   assert.match(retry.stdout, /"plannedWrites": 0/);
   fs.renameSync(PATHS.rxfp1Articles, PATHS.rxfp1Articles + ".original");
   fs.renameSync(PATHS.rxfp1MarkdownDir, PATHS.rxfp1MarkdownDir + ".original");
-  const corpus = loadLiterature("rxfp1_combined");
+  const corpus = loadLiterature(rxfp1DocumentIds());
   assert(!corpus.sources.some((s) => s.id === currentId));
   assert(corpus.sources.some((s) => s.id === articleId));
   assert(loadLiterature().sources.some((s) => s.id === articleId));
@@ -149,7 +149,7 @@ test("uses exact TypeScript vectors and finds current passages with text matchin
   assert(result.sources.some((s) => s.ranking === "legacy_vector" && s.text === original));
   assert(result.sources.some((s) => s.ranking === "text_match" && s.text === markdownText));
 
-  const retrieval = retrieveLiterature(loadLiterature("rxfp1"), {
+  const retrieval = retrieveLiterature(loadLiterature(rxfp1DocumentIds()), {
     request_id: "fixture", claim_id: null, query, cited_source_ids: ["4"], mode: "both",
   }, { "4": "doi:10.1234/markdown" }, { index, query: Float32Array.from(axis) });
   assert.equal(retrieval.source_checks[0].status, "resolved");

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { citationBaseId, uniqueJsonId } from "./citationId.js";
 import { PATHS } from "./config.js";
-import { canonicalEntryFor, inferMeta, listArticleSets, resolveArticleId } from "./articleHarvester.js";
+import { canonicalEntryFor, catalogArticles, inferMeta, resolveArticleId } from "./articleHarvester.js";
 import { canonicalReferenceSet } from "./canonicalStore.js";
 import { classifyArticleType, type ArticleType } from "../shared/articleType.js";
 
@@ -1159,6 +1159,16 @@ export function loadReferenceSet(id: string): ReferenceSet {
   return canonicalReferenceSet(canonical, safeId, legacy);
 }
 
+// reference_sets/ のファイルが変わったかを、中身を読まずに調べる。
+export function referenceSetsStamp(): string {
+  try {
+    return fs.readdirSync(PATHS.referenceOutputDir).filter((name) => name.endsWith(".json")).sort()
+      .map((name) => `${name}:${fs.statSync(path.join(PATHS.referenceOutputDir, name)).mtimeMs}`).join("|");
+  } catch {
+    return "";
+  }
+}
+
 export function readReferenceSets(report: (message: string) => void = console.warn): ReferenceSet[] {
   const byId = new Map<string, ReferenceSet>();
   let files: string[] = [];
@@ -1175,13 +1185,12 @@ export function readReferenceSets(report: (message: string) => void = console.wa
       report(`Could not read reference_sets/${file}.`);
     }
   }
-  for (const article of listArticleSets()) {
-    if (!article.canonicalId) continue;
+  for (const { id, canonical } of catalogArticles()) {
+    if (!canonical) continue;
     try {
-      const entry = canonicalEntryFor(article.id);
-      if (entry) byId.set(article.id, canonicalReferenceSet(entry, article.id, byId.get(article.id)));
+      byId.set(id, canonicalReferenceSet(canonical, id, byId.get(id)));
     } catch (error) {
-      report(`[canonical] references of ${article.id}: ${String(error)}`);
+      report(`[canonical] references of ${id}: ${String(error)}`);
     }
   }
   return [...byId.values()];
