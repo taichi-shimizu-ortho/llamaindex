@@ -138,11 +138,13 @@ function renderMarkdownLine(text: string, refMap: Map<number, ReferenceRecord>, 
   });
 }
 
+function hasMarkdownTable(text: string): boolean {
+  const lines = text.split(/\r?\n/);
+  return lines.some((line) => line.trim().startsWith("|")) && lines.some((line) => /^\s*\|\s*(?::?-{3,}:?\s*\|)+\s*$/u.test(line));
+}
+
 // 本文段落（ソース表示）向け: 引用番号のみをリンク化する軽量レンダラー。
 function CitedText({ className, text }: { className?: string; text: string }) {
-  if (text.trim().startsWith("|")) {
-    return <MarkdownText className={className} text={text} cite />;
-  }
   const refMap = useContext(ReferenceMapContext);
   return <span className={className}>{renderCitations(text, refMap, "ct")}</span>;
 }
@@ -614,7 +616,7 @@ function ParagraphList({ paragraphs }: { paragraphs: string[] }) {
       {paragraphs.map((paragraph, idx) => (
         <div className="article-paragraph" key={`${idx}-${paragraph.slice(0, 24)}`}>
           <span className="paragraph-index">{idx + 1}</span>
-          <CitedText text={paragraph} />
+          {hasMarkdownTable(paragraph) ? <MarkdownText text={paragraph} cite /> : <CitedText text={paragraph} />}
         </div>
       ))}
     </div>
@@ -635,8 +637,9 @@ function SubsectionDropdown({ subsection }: { subsection: ArticleSubsectionItem 
 
 function SectionDropdown({ section }: { section: ArticleSectionItem }) {
   const count = sectionParagraphCount(section);
+  const initiallyOpen = section.type === "table";
   return (
-    <details className="article-details">
+    <details className="article-details" open={initiallyOpen}>
       <summary>
         <span className="article-summary-main">{section.title}</span>
         <span className="article-summary-meta">
@@ -703,13 +706,21 @@ function ArticleContentBrowser({ article }: { article: ArticleSet }) {
       </div>
 
       {abstractSections.map((section) => (
-        <details className="article-details article-details-abstract" key={section.title} open>
-          <summary>
+        <section className="article-details article-details-abstract abstract-expanded" key={section.title}>
+          <div className="article-summary-static">
             <span className="article-summary-main">Abstract</span>
-            <span className="article-summary-meta">{section.paragraphs.length} paragraphs</span>
-          </summary>
-          <ParagraphList paragraphs={section.paragraphs} />
-        </details>
+            <span className="article-summary-meta">{sectionParagraphCount(section)} paragraphs</span>
+          </div>
+          <div className="article-section-body">
+            {section.paragraphs.length > 0 && <ParagraphList paragraphs={section.paragraphs} />}
+            {section.subsections.map((subsection) => (
+              <section className="abstract-subsection" key={subsection.title}>
+                <h4>{subsection.title}</h4>
+                <ParagraphList paragraphs={subsection.paragraphs} />
+              </section>
+            ))}
+          </div>
+        </section>
       ))}
 
       <FigureBrowser figures={figures} />

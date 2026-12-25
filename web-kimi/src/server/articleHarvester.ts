@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { citationBaseId, uniqueJsonId } from "./citationId.js";
 import { PATHS } from "./config.js";
+import { extractSageJatsArticle, hasSageJatsArticle } from "./sageJatsHarvester.js";
 
 const EXCLUDED_SECTION_TYPES = new Set(["references", "acknowledgements"]);
 
@@ -30,12 +31,14 @@ export interface ArticleSet {
   createdAt: string;
   sections: ArticleSection[];
   chunkCount: number;
+  extractionSource?: "sage-jats" | "html";
 }
 
 export interface ArticleHarvestOptions {
   sourceUrl?: string;
   html?: string;
   title?: string;
+  jatsXml?: string;
 }
 
 function ensureOutputDir() {
@@ -130,6 +133,15 @@ function stripTags(s: string): string {
 function attr(tag: string, name: string): string {
   const re = new RegExp(`${name}\\s*=\\s*["']([^"']+)["']`, "i");
   return decodeHtmlEntities(tag.match(re)?.[1]?.trim() ?? "");
+}
+
+function absoluteUrl(value: string, sourceUrl: string): string {
+  if (!value) return "";
+  try {
+    return new URL(value, sourceUrl).toString();
+  } catch {
+    return value;
+  }
 }
 
 function slugify(input: string): string {
@@ -237,7 +249,7 @@ function inferAbstractParagraphs(html: string): string[] {
   return [];
 }
 
-function inferFigureSections(html: string): ArticleSection[] {
+function inferFigureSections(html: string, sourceUrl: string): ArticleSection[] {
   // 1. Try extracting actual <figure> elements from the document
   const figures: ArticleSection[] = [];
   const figMatches = Array.from(html.matchAll(/<figure\b([^>]*?)>([\s\S]*?)<\/figure>/gi));
@@ -251,7 +263,7 @@ function inferFigureSections(html: string): ArticleSection[] {
       const id = idMatch ? idMatch[1] : "";
       
       const imgMatch = content.match(/<img\b[^>]*?src=["']([^"']+)["']/i);
-      const imageUrl = imgMatch ? imgMatch[1] : "";
+      const imageUrl = absoluteUrl(imgMatch ? imgMatch[1] : "", sourceUrl);
       
       const figcaptionMatch = content.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
       let legend = "";
@@ -345,16 +357,11 @@ function inferFigureSections(html: string): ArticleSection[] {
 }
 
 function bodyMatter(html: string): string {
-  let rest = html;
-  const bodyStart = html.search(/<section\b[^>]*(?:id=["']bodymatter["']|property=["']articleBody["'])/i);
-  if (bodyStart >= 0) {
-    rest = html.slice(bodyStart);
-  } else {
-    const abstractEnd = html.search(/<\/section>\s*<\/section>[\s\S]{0,200}<section\b[^>]*id=["']bodymatter/i);
-    if (abstractEnd >= 0) rest = html.slice(abstractEnd);
-  }
-
-  const end = rest.search(/<h2\b[^>]*>(?:<[^>]+>|\s)*(?:Acknowledg|Competing\s+Interests|Conflict\s+of\s+Interest|Funding|Author\s+Contributions|Data\s+Availability|ORCID|Footnote|References|Supplementary\s+Material)\b/i);
+  // SAGE/Atypon pages include unrelated <div class="modal__body"> containers.
+  // Restrict extraction to semantic article-body markers to avoid abstract/UI text in Introduction.
+  const bodyStart = html.search(/<section\b[^>]*\bid=["']bodymatter["'][^>]*>|<section\b[^>]*\bproperty=["']articleBody["'][^>]*>|<(?:article|main|div)\b[^>]*\bclass=["'][^"']*\barticle-body\b[^"']*["'][^>]*>/i);
+  const rest = bodyStart >= 0 ? html.slice(bodyStart) : html;
+  const end = rest.search(/<h2\b[^>]*>(?:<[^>]+>|\s)*(?:Acknowledg|Competing\s+Interests|Conflict\s+of\s+Interest|Funding|Author\s+Contributions|Data\s+Availability|ORCID|Footnote|References|Supplementary\s+Material|Article Metrics|Recommended articles)\b/i);
   return rest.slice(0, end > 0 ? end : undefined);
 }
 
@@ -386,30 +393,19 @@ function stripTagsNoTable(s: string): string {
 }
 
 function convertTableToMarkdown(tableHtml: string): string {
-  const rows = Array.from(tableHtml.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi));
-  if (rows.length === 0) return "";
+  const rawRows = Array.from(tableHtml.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi))
+    .map((row) => Array.from(row[1].matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi)).map((cell) => stripTagsNoTable(cell[2]).replace(/\|/g, "\\|")))
+    .filter((cells) => cells.length > 0);
+  if (rawRows.length === 0) return "";
 
-  const markdownRows: string[] = [];
-  let colCount = 0;
-
-  for (let i = 0; i < rows.length; i++) {
-    const rowContent = rows[i][1];
-    const cells = Array.from(rowContent.matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi))
-      .map(m => stripTagsNoTable(m[2]));
-    
-    if (cells.length === 0) continue;
-    if (cells.length > colCount) colCount = cells.length;
-
-    const mdLine = "| " + cells.join(" | ") + " |";
-    markdownRows.push(mdLine);
-
-    if (i === 0) {
-      const sep = "| " + Array(cells.length).fill("---").join(" | ") + " |";
-      markdownRows.push(sep);
-    }
-  }
-
-  return markdownRows.join("\n");
+  // SAGE category rows often use colspan. Pad to a consistent width for HTML rendering.
+  const colCount = Math.max(...rawRows.map((cells) => cells.length));
+  const rows = rawRows.map((cells) => [...cells, ...Array(Math.max(0, colCount - cells.length)).fill("")]);
+  return [
+    `| ${rows[0].join(" | ")} |`,
+    `| ${Array(colCount).fill("---").join(" | ")} |`,
+    ...rows.slice(1).map((cells) => `| ${cells.join(" | ")} |`),
+  ].join("\n");
 }
 
 function paragraphTexts(html: string): string[] {
@@ -476,7 +472,7 @@ function sectionContent(html: string): string {
   return paragraphTexts(html).join("\n\n");
 }
 
-export function buildSections(html: string): ArticleSection[] {
+export function buildSections(html: string, sourceUrl = ""): ArticleSection[] {
   const body = bodyMatter(html);
   const headings = headingMarkers(body);
   const h2s = headings.filter((h) => h.level === 2);
@@ -485,7 +481,7 @@ export function buildSections(html: string): ArticleSection[] {
   const hasIntroHeading = top.some((h) => classifySection(h.title) === "intro");
   const sections: ArticleSection[] = [];
   const abstractParas = inferAbstractParagraphs(html);
-  const figureSections = inferFigureSections(html);
+  const figureSections = inferFigureSections(html, sourceUrl);
 
   if (abstractParas.length && !top.some((h) => classifySection(h.title) === "abstract")) {
     sections.push({
@@ -599,9 +595,11 @@ export async function harvestArticle(options: ArticleHarvestOptions): Promise<Ar
   if (!options.sourceUrl && !options.html) throw new Error("Enter a URL or HTML");
   const sourceUrl = options.sourceUrl?.trim() ?? "";
   const html = options.html ?? (await fetchText(sourceUrl));
-  const title = options.title?.trim() || inferTitle(html, sourceUrl);
+  const useJats = hasSageJatsArticle(options.jatsXml);
+  const jats = useJats ? extractSageJatsArticle(options.jatsXml!, sourceUrl, html) : null;
+  const title = options.title?.trim() || jats?.title || inferTitle(html, sourceUrl);
   const meta = inferMeta(html, sourceUrl);
-  const sections = buildSections(html);
+  const sections = jats?.sections.length ? jats.sections : buildSections(html, sourceUrl);
   if (!sections.length) throw new Error("Could not extract body sections");
 
   const id = uniqueJsonId(PATHS.articleOutputDir, citationBaseId(html, title, slugify(title || sourceUrl)));
@@ -609,16 +607,17 @@ export async function harvestArticle(options: ArticleHarvestOptions): Promise<Ar
     id,
     sourceUrl,
     title,
-    authors: inferAuthors(html),
-    journal: meta.journal,
-    year: meta.year,
-    doi: meta.doi,
+    authors: jats?.authors.length ? jats.authors : inferAuthors(html),
+    journal: jats?.journal || meta.journal,
+    year: jats?.year || meta.year,
+    doi: jats?.doi || meta.doi,
     createdAt: new Date().toISOString(),
     sections,
     chunkCount: sections.reduce(
       (sum, section) => sum + section.paragraphs.length + section.subsections.reduce((n, sub) => n + sub.paragraphs.length, 0),
       0,
     ),
+    extractionSource: jats ? "sage-jats" : "html",
   };
 
   ensureOutputDir();

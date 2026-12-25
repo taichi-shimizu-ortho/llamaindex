@@ -138,11 +138,13 @@ function renderMarkdownLine(text: string, refMap: Map<number, ReferenceRecord>, 
   });
 }
 
+function hasMarkdownTable(text: string): boolean {
+  const lines = text.split(/\r?\n/);
+  return lines.some((line) => line.trim().startsWith("|")) && lines.some((line) => /^\s*\|\s*(?::?-{3,}:?\s*\|)+\s*$/u.test(line));
+}
+
 // 本文段落（ソース表示）向け: 引用番号のみをリンク化する軽量レンダラー。
 function CitedText({ className, text }: { className?: string; text: string }) {
-  if (text.trim().startsWith("|")) {
-    return <MarkdownText className={className} text={text} cite />;
-  }
   const refMap = useContext(ReferenceMapContext);
   return <span className={className}>{renderCitations(text, refMap, "ct")}</span>;
 }
@@ -614,7 +616,7 @@ function ParagraphList({ paragraphs }: { paragraphs: string[] }) {
       {paragraphs.map((paragraph, idx) => (
         <div className="article-paragraph" key={`${idx}-${paragraph.slice(0, 24)}`}>
           <span className="paragraph-index">{idx + 1}</span>
-          <CitedText text={paragraph} />
+          {hasMarkdownTable(paragraph) ? <MarkdownText text={paragraph} cite /> : <CitedText text={paragraph} />}
         </div>
       ))}
     </div>
@@ -706,9 +708,18 @@ function ArticleContentBrowser({ article }: { article: ArticleSet }) {
         <details className="article-details article-details-abstract" key={section.title} open>
           <summary>
             <span className="article-summary-main">Abstract</span>
-            <span className="article-summary-meta">{section.paragraphs.length} paragraphs</span>
+            <span className="article-summary-meta">{sectionParagraphCount(section)} paragraphs</span>
           </summary>
-          <ParagraphList paragraphs={section.paragraphs} />
+          <div className="article-section-body">
+            {section.paragraphs.length > 0 && <ParagraphList paragraphs={section.paragraphs} />}
+            {section.subsections.length > 0 && (
+              <div className="subsection-stack">
+                {section.subsections.map((subsection) => (
+                  <SubsectionDropdown key={subsection.title} subsection={subsection} />
+                ))}
+              </div>
+            )}
+          </div>
         </details>
       ))}
 

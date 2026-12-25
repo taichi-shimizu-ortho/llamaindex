@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { citationBaseId, uniqueJsonId } from "./citationId.js";
 import { PATHS } from "./config.js";
+import { extractSageJatsReferenceCandidates, hasSageJatsArticle } from "./sageJatsHarvester.js";
 
 const ENTREZ_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils";
 const TOOL = "llamaindex-reference-web";
@@ -51,6 +52,7 @@ export interface ReferenceSet {
   pubmedFound: number;
   abstractFound: number;
   records: ReferenceRecord[];
+  extractionSource?: "sage-jats" | "html";
 }
 
 export interface HarvestOptions {
@@ -58,6 +60,7 @@ export interface HarvestOptions {
   html?: string;
   title?: string;
   limit?: number;
+  jatsXml?: string;
 }
 
 function ensureOutputDir() {
@@ -1103,7 +1106,21 @@ export async function harvestReferences(options: HarvestOptions): Promise<Refere
   const html = options.html ?? (await fetchText(sourceUrl, {}));
   const title = options.title?.trim() || inferTitle(html, sourceUrl);
   const limit = Math.max(1, Math.min(200, Number(options.limit ?? 200)));
-  const candidates = extractReferenceCandidates(html, sourceUrl).slice(0, limit);
+  const jatsCandidates = hasSageJatsArticle(options.jatsXml)
+    ? extractSageJatsReferenceCandidates(options.jatsXml!, sourceUrl).map<ReferenceRecord>((candidate) => ({
+        ...candidate,
+        sourceUrl,
+        pubmedFound: false,
+      }))
+    : [];
+  const htmlCandidates = extractReferenceCandidates(html, sourceUrl);
+  const jatsIdentifierCount = jatsCandidates.filter((candidate) => candidate.doi || candidate.pmid).length;
+  const htmlIdentifierCount = htmlCandidates.filter((candidate) => candidate.doi || candidate.pmid).length;
+  // SAGE JATS can preserve all reference text while omitting DOI/PMID pub-id values.
+  // Prefer XML only when it retains at least as many identifiers as the HTML bibr extractor.
+  const useJatsReferences = jatsCandidates.length > 1 && jatsIdentifierCount >= htmlIdentifierCount;
+  const extractionSource: "sage-jats" | "html" = useJatsReferences ? "sage-jats" : "html";
+  const candidates = (useJatsReferences ? jatsCandidates : htmlCandidates).slice(0, limit);
   const enrichedRecords: ReferenceRecord[] = [];
 
   for (const candidate of candidates) {
@@ -1121,6 +1138,7 @@ export async function harvestReferences(options: HarvestOptions): Promise<Refere
     pubmedFound: records.filter((r) => r.pubmedFound).length,
     abstractFound: records.filter((r) => r.pubmed?.abstract).length,
     records: records.map((r, i) => ({ ...r, index: i + 1 })),
+    extractionSource,
   };
   const decodedSet = decodeEntityStrings(set);
 

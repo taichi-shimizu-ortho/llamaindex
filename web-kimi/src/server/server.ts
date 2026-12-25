@@ -52,9 +52,9 @@ app.get("/api/reference/sets/:id", (req, res) => {
 });
 
 app.post("/api/reference/harvest", async (req, res) => {
-  const { sourceUrl, html, title, limit } = req.body ?? {};
+  const { sourceUrl, html, title, limit, jatsXml } = req.body ?? {};
   try {
-    const result = await harvestReferences({ sourceUrl, html, title, limit });
+    const result = await harvestReferences({ sourceUrl, html, title, limit, jatsXml });
     res.json(result);
   } catch (e: any) {
     console.error(e);
@@ -84,6 +84,7 @@ function articleSummary(article: Awaited<ReturnType<typeof harvestArticle>>) {
     title: article.title,
     sourceUrl: article.sourceUrl,
     chunkCount: article.chunkCount,
+    extractionSource: article.extractionSource ?? "html",
     createdAt: article.createdAt,
   };
 }
@@ -95,12 +96,13 @@ function referenceSummary(reference: Awaited<ReturnType<typeof harvestReferences
     sourceUrl: reference.sourceUrl,
     totalReferences: reference.totalReferences,
     abstractFound: reference.abstractFound,
+    extractionSource: reference.extractionSource ?? "html",
     createdAt: reference.createdAt,
   };
 }
 
 app.post("/api/import/ors", async (req, res) => {
-  const { sourceUrl, html, title, limit } = req.body ?? {};
+  const { sourceUrl, html, title, limit, jatsXml } = req.body ?? {};
   if (!sourceUrl && !html) return res.status(400).json({ error: "Enter a URL or HTML" });
 
   const result: {
@@ -112,15 +114,25 @@ app.post("/api/import/ors", async (req, res) => {
   } = { ok: false };
 
   try {
-    result.article = articleSummary(await harvestArticle({ sourceUrl, html, title }));
+    result.article = articleSummary(await harvestArticle({ sourceUrl, html, title, jatsXml }));
   } catch (e) {
     result.articleError = errorText(e);
   }
 
   try {
-    result.reference = referenceSummary(await harvestReferences({ sourceUrl, html, title, limit }));
+    result.reference = referenceSummary(await harvestReferences({ sourceUrl, html, title, limit, jatsXml }));
   } catch (e) {
     result.referenceError = errorText(e);
+  }
+
+  const savedId = result.article?.id ?? result.reference?.id;
+  if (savedId && typeof jatsXml === "string" && jatsXml.trim()) {
+    try {
+      fs.mkdirSync(PATHS.rawHtmlDir, { recursive: true });
+      fs.writeFileSync(path.join(PATHS.rawHtmlDir, `${savedId}.source.xml`), jatsXml, "utf-8");
+    } catch (e) {
+      console.warn("Could not save source XML", e);
+    }
   }
 
   result.ok = Boolean(result.article || result.reference);
@@ -150,9 +162,9 @@ app.get("/api/article/sets/:id", (req, res) => {
 });
 
 app.post("/api/article/harvest", async (req, res) => {
-  const { sourceUrl, html, title } = req.body ?? {};
+  const { sourceUrl, html, title, jatsXml } = req.body ?? {};
   try {
-    const result = await harvestArticle({ sourceUrl, html, title });
+    const result = await harvestArticle({ sourceUrl, html, title, jatsXml });
     res.json(result);
   } catch (e: any) {
     console.error(e);
