@@ -9,3 +9,11 @@ Zotero への書き込みは `article-ingest/zoteroAdd` だけを使う。
 種別（Original / Review）は article-ingest が取り込み時に決める。規則は `article-ingest/classify` にだけ置く。
 Editorial（Editorial Commentary を含む）はこのデータベースに入れない。
 PDF は要らない（取り込みにも Zotero にも使わない）。
+
+## 文献の全文検索・レビュー（corpus-qa）
+このリポジトリの役割は「取り込み・整理・複数論文の意味検索（Web RAG UI）」まで。論文の全文検索と根拠付きレビューは、別フォルダ `~/uv-envs/corpus-qa` とそのスキル `corpus-fulltext-qa` で行う。ここに別の検索スクリプトを作らない。
+
+- 使い方：スキル `corpus-fulltext-qa`（SKILL.md）を読み、手順は `~/uv-envs/corpus-qa/RULES.md` に従う。CLI は `corpus.py folders | list | search | grep | show`。
+- 検索範囲はまずフォルダに絞る：`corpus.py folders` で一覧を見て `--folder "<名前>"`（既定でサブフォルダ込み、`--no-sub` で除外、`unassigned` は未所属）。全体検索はフォルダが合わないとき・0件のときだけ。
+- 読み取り専用：corpus-qa は `data/articles` と `data/library.json` を読むだけ。フォルダの移動・割当や JSON の修正は article-ingest / UI 側から行う。
+- python は `py -3 corpus.py …` または `C:\Python315\python.exe corpus.py …` で動く（venv の python はこの環境で Access denied になることがある）。corpus-qa は標準ライブラリのみ。
